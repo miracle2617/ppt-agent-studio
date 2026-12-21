@@ -117,7 +117,16 @@
 
 → **총 56개 검사 · 통과 56 · 실패 0** (`tests/out/qa_ui_report.json`)
 
-**③ 스크린샷** (`docs/screenshots/`, `python3 tests/shots.py` 로 재생성)
+**③ 라이브(GitHub Pages) 검증 — `python3 tests/qa_live.py`** (배포된 https://miracle2617.github.io/ppt-agent-studio/ 를 Playwright로 실제 구동)
+
+- GitHub Pages 빌드: `built` · 커밋 `58c8f86` · 라이브 URL **HTTP 200** · 리소스 4xx/5xx 0 · 콘솔/페이지 오류 0
+- 데스크톱 1440: 홈 → 스타벅스 9장 실행(4개 에이전트 이벤트 4/4) → 그리드 9장·요청 완수 점검(통과 8·확인 1·누락 0) → 편집기 인라인 제목 편집 → 표 슬라이드 “핵심만 줄여줘→막대 차트” 후 기하 0건 → 테마 모달(6+60) → 디자인 팩 적용(내용 유지) → **.pptx 실제 다운로드**(9장, python-pptx 열기 OK · `qa_ooxml.py` 위반 0건)
+- 모바일 390: 홈·삼성전자 vs SK하이닉스 8장 그리드·편집기·테마 모달 모두 가로 스크롤 0(390/390)
+- 라이브 스크린샷: `docs/screenshots/live/` (`live-01-home` · `live-02-grid` · `live-03-editor-kpi` · `live-04-editor-revised` · `live-05-theme-modal` · `live-06-pack-theme` · `live-07-mobile-home` · `live-08-mobile-grid` · `live-09-mobile-editor` · `live-10-mobile-theme-modal`)
+
+→ **총 22개 검사 · 통과 22 · 실패 0** (`tests/out/live_report.json`)
+
+**④ 스크린샷** (`docs/screenshots/`, `python3 tests/shots.py` 로 재생성)
 `01-home` · `02-home-ready` · `03-agents-running` · `04-result-grid` · `05-grid-and-checklist` · `06-editor-kpi` · `07-editor-table` · `08-editor-revised-chart` · `09-theme-modal` · `10-theme-modal-packs` · `11-pack-theme-grid` · `12-navy-theme-grid` · `12b-dark-pack-grid` · `13-mobile-home` · `14-mobile-grid` · `15-mobile-editor` · `16-attach-home` · `17-attach-result`
 
 ---
@@ -147,6 +156,7 @@ python3 tests/export_pptx.py     # 앱을 실제 구동해 .pptx 8종 저장 (te
 python3 tests/qa_ooxml.py        # XSD·OPC·도형 감사·python-pptx 교차 열기
 python3 tests/qa_ui.py           # UI 56개 검사 + 다운로드 + XSS + 모바일
 python3 tests/shots.py           # docs/screenshots/ 캡처
+python3 tests/qa_live.py         # 라이브 GitHub Pages 검증(22개 검사 + live 스크린샷)
 ```
 
 ---
@@ -172,9 +182,9 @@ ppt-agent-studio/
 │  │                       첨부 파일 읽기(PDF·PPTX·DOCX·XLSX·CSV/EUC-KR·텍스트·사진)
 ├─ python/app.py           로컬 정적 서버 + /api/search (구글 뉴스·위키·OpenAlex·DDG)
 ├─ assets/                 favicon · 팩 썸네일 60장
-├─ tests/                  export_pptx.py · qa_ooxml.py · qa_ui.py · shots.py · dev_smoke.py
+├─ tests/                  export_pptx.py · qa_ooxml.py · qa_ui.py · qa_live.py · shots.py · dev_smoke.py
 │                          fixtures/지점별_월별_매출_2026.csv · ooxml-schema/(ISO·ECMA XSD) · out/
-└─ docs/screenshots/       검증 스크린샷 18장
+└─ docs/screenshots/       검증 스크린샷 18장 + live/ 라이브 검증 10장
 ```
 
 ---
