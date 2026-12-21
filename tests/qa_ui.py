@@ -1,0 +1,312 @@
+#!/usr/bin/env python3
+"""SnapDeck Studio — 실제 웹앱 UI 종합 검증 (Playwright, 데스크톱 1440 + 모바일 390).
+
+검사 항목
+  · 4개 에이전트 실시간 실행 이벤트(agent-start / log / done)와 로그 표시
+  · 슬라이드 그리드 · 요청 완수 점검 체크리스트 · 출처 목록
+  · 슬라이드 확대 편집 + 인라인 편집(제목·KPI·표) → 모델/DOM 반영
+  · 1장 자연어 부분 수정(줄이기·막대 차트·레이아웃·3열) + 1장 재생성
+  · 테마 변경(기본 6 + Design-Diversity 팩) 시 내용 유지 · 디자인 재적용
+  · .pptx 실제 다운로드 + ZIP/python-pptx 열림 확인
+  · 첨부 CSV 기반 덱 + 필수 포함 항목 체크리스트
+  · XSS(프롬프트에 <img onerror>) 무력화, 콘솔 오류 0, 가로 스크롤 0(1440/390)
+
+  python3 tests/qa_ui.py
+"""
+import functools
+import http.server
+import json
+import os
+import socketserver
+import sys
+import threading
+import zipfile
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+OUT = os.path.join(ROOT, 'tests', 'out')
+PORT = int(os.environ.get('PORT', '8199'))
+
+
+class H(http.server.SimpleHTTPRequestHandler):
+    extensions_map = {**http.server.SimpleHTTPRequestHandler.extensions_map,
+                      '.js': 'text/javascript', '.webp': 'image/webp'}
+
+    def log_message(self, *a):
+        pass
+
+
+def serve():
+    socketserver.TCPServer.allow_reuse_address = True
+    httpd = socketserver.ThreadingTCPServer(('127.0.0.1', PORT), functools.partial(H, directory=ROOT))
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    return httpd
+
+
+class Check:
+    def __init__(self):
+        self.items = []
+
+    def ok(self, name, cond, detail=''):
+        self.items.append({'name': name, 'ok': bool(cond), 'detail': str(detail)[:220]})
+        print(('  PASS ' if cond else '  FAIL ') + name + ((' — ' + str(detail)[:160]) if detail else ''))
+        return bool(cond)
+
+    def fails(self):
+        return [i for i in self.items if not i['ok']]
+
+
+def scroll_ok(page):
+    return page.evaluate('() => document.documentElement.scrollWidth <= window.innerWidth + 1')
+
+
+def main():
+    os.makedirs(OUT, exist_ok=True)
+    httpd = serve()
+    ck = Check()
+    errors = []
+    from playwright.sync_api import sync_playwright
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        ctx = browser.new_context(viewport={'width': 1440, 'height': 1000}, accept_downloads=True)
+        page = ctx.new_page()
+        page.on('pageerror', lambda e: errors.append('pageerror: ' + str(e)))
+        page.on('console', lambda m: errors.append('console: ' + m.text) if m.type == 'error' else None)
+        page.goto(f'http://127.0.0.1:{PORT}/', wait_until='networkidle')
+
+        print('\n[1] 첫 화면 · 모듈')
+        ck.ok('앱 제목', 'SnapDeck Studio' in page.title(), page.title())
+        mods = page.evaluate('() => ({snapdeck: !!window.SDS, pptx: !!(SDS&&SDS.pptx), agents: !!(SDS&&SDS.agents), themes: SDS.snapdeck.themes().length, packs: SDS.snapdeck.packList().packs.length, themeChips: document.querySelectorAll("#themeRow .theme-chip").length})')
+        ck.ok('모듈 로드 (snapdeck/pptx/agents)', mods['snapdeck'] and mods['pptx'] and mods['agents'], mods)
+        ck.ok('기본 테마 6종 + 디자인 팩 60종', mods['themes'] == 6 and mods['packs'] == 60 and mods['themeChips'] == 6, mods)
+        ck.ok('데스크톱 1440 가로 스크롤 0', scroll_ok(page))
+        ck.ok('CSP 메타 태그', page.evaluate('() => !!document.querySelector("meta[http-equiv=\\"Content-Security-Policy\\"]")'))
+
+        print('\n[2] 프롬프트 예시 · 감지 힌트 · 파일 업로드')
+        page.click('#examples button:nth-child(1)')
+        ck.ok('예시 버튼 → 프롬프트 채움', '스타벅스' in page.input_value('#prompt'), page.input_value('#prompt'))
+        page.wait_for_timeout(250)
+        hint = page.inner_text('#promptHint')
+        ck.ok('요구사항 감지 힌트(9장·캠페인)', '9장' in hint and '캠페인' in hint, hint)
+
+        print('\n[3] 4개 에이전트 실행 (스타벅스 9장)')
+        page.click('#runBtn')
+        page.wait_for_timeout(600)
+        ck.ok('실행 중 step2 표시 · 입력 패널 접힘', page.is_visible('#step2') and not page.is_visible('#step1'))
+        page.wait_for_function('() => !PPTAPI.state().busy && PPTAPI.state().hasDeck', timeout=180000)
+        page.wait_for_timeout(600)
+        ev = page.evaluate('() => PPTAPI.getEvents()')
+        kinds = {}
+        for e in ev:
+            kinds.setdefault(e['type'], []).append(e)
+        ck.ok('에이전트 4개 start/done 이벤트', len(kinds.get('agent-start', [])) == 4 and len(kinds.get('agent-done', [])) == 4,
+              [e.get('agent') for e in kinds.get('agent-done', [])])
+        agents_dom = page.evaluate('() => Array.from(document.querySelectorAll("#agents .agent-card")).map(c => ({id: c.dataset.agent, state: c.dataset.state, pill: c.querySelector(".agent-pill").textContent, logs: c.querySelectorAll(".log-line").length, summary: c.querySelector(".agent-summary").textContent}))')
+        ck.ok('에이전트 카드 4개 완료 상태 표시', all(a['state'] == 'done' for a in agents_dom) and len(agents_dom) == 4, [(a['id'], a['logs']) for a in agents_dom])
+        ck.ok('에이전트별 실시간 로그 기록', all(a['logs'] >= 2 for a in agents_dom), [a['logs'] for a in agents_dom])
+        ck.ok('에이전트 요약 문구 표시', all(a['summary'] for a in agents_dom), [a['summary'][:40] for a in agents_dom])
+
+        grid = page.evaluate('() => Array.from(document.querySelectorAll("#grid .slide-card")).map(c => ({slide: c.dataset.slide, layout: c.dataset.layout, title: c.querySelector(".sc-title").textContent, canvas: !!c.querySelector(".sd-slide")}))')
+        ck.ok('슬라이드 그리드 9장 렌더', len(grid) == 9 and all(g['canvas'] for g in grid), [g['layout'] for g in grid])
+        ck.ok('그리드 카드에 목적별 레이아웃 라벨', len(set(g['layout'] for g in grid)) >= 5, sorted(set(g['layout'] for g in grid)))
+        ck.ok('그리드 캔버스 스케일 적용', page.evaluate('() => { const c=document.querySelector("#grid .slide-card .sd-slide"); const f=c.parentElement; return c.style.transform.indexOf("scale(") === 0 && Math.abs(parseFloat(c.style.transform.slice(6)) - f.clientWidth/1280) < 0.02; }'))
+
+        chk = page.evaluate('() => ({n: document.querySelectorAll("#checklist .check-item").length, summary: document.querySelector("#checkSummary").textContent, pass: document.querySelectorAll("#checklist .is-pass").length, missing: document.querySelectorAll("#checklist .is-missing").length, note: document.querySelectorAll("#checklist .is-note").length})')
+        ck.ok('요청 완수 점검 체크리스트 표시', chk['n'] >= 8 and chk['missing'] == 0 and chk['pass'] >= 7, chk)
+        src = page.evaluate('() => ({n: document.querySelectorAll("#sources .src-item").length, count: document.querySelector("#sourceCount").textContent})')
+        ck.ok('출처 목록 표시', src['n'] >= 3, src)
+        ck.ok('결과 화면 가로 스크롤 0', scroll_ok(page))
+
+        print('\n[4] 슬라이드 확대 편집 · 인라인 편집')
+        page.click('#grid .slide-card[data-slide="1"]')
+        page.wait_for_timeout(400)
+        ck.ok('편집기 열림 · 슬라이드 캔버스', page.is_visible('#editor') and page.locator('#edFrame .sd-slide').count() == 1, page.inner_text('#edTitle')[:60])
+        editables = page.evaluate('() => document.querySelectorAll("#edFrame [contenteditable=\\"true\\"]").length')
+        ck.ok('인라인 편집 가능 요소(제목·KPI·본문)', editables >= 8, editables)
+
+        # 제목 인라인 편집
+        page.evaluate('''() => {
+          const el = document.querySelector('#edFrame [data-edit="title"]');
+          el.focus(); el.textContent = '인라인 편집으로 바꾼 KPI 제목';
+          el.dispatchEvent(new FocusEvent('blur'));
+        }''')
+        page.wait_for_timeout(300)
+        t1 = page.evaluate('() => PPTAPI.getDeck().slides[1].title')
+        ck.ok('제목 인라인 편집 → 모델 반영', t1 == '인라인 편집으로 바꾼 KPI 제목', t1)
+        ck.ok('제목 인라인 편집 → 그리드 카드 갱신', '인라인 편집으로 바꾼' in page.inner_text('#grid .slide-card[data-slide="1"] .sc-title'))
+
+        # KPI 값 인라인 편집
+        page.evaluate('''() => {
+          const el = document.querySelector('#edFrame [data-edit="kpis.0.value"]');
+          el.focus(); el.textContent = '999.9조 원';
+          el.dispatchEvent(new FocusEvent('blur'));
+        }''')
+        page.wait_for_timeout(300)
+        k = page.evaluate('() => PPTAPI.getDeck().slides[1].kpis[0]')
+        ck.ok('KPI 값 인라인 편집 → value/unit 재분리', k['value'] == '999.9조' and k['unit'] == '원', k)
+
+        # 표 셀 인라인 편집
+        page.click('#edNext'); page.click('#edNext')
+        page.wait_for_timeout(350)
+        ck.ok('다음 슬라이드 이동(4/9 표)', page.inner_text('#edCount').startswith('4 / 9'), page.inner_text('#edCount'))
+        cell_cnt = page.evaluate('() => document.querySelectorAll("#edFrame [data-edit^=\\"table.\\"]").length')
+        page.evaluate('''() => {
+          const el = document.querySelector('#edFrame [data-edit="table.rows.0.1"]');
+          el.focus(); el.textContent = '편집한 셀';
+          el.dispatchEvent(new FocusEvent('blur'));
+        }''')
+        page.wait_for_timeout(300)
+        tv = page.evaluate('() => PPTAPI.getDeck().slides[3].table.rows[0][1]')
+        ck.ok('표 셀 인라인 편집 → 모델 반영', tv == '편집한 셀' and cell_cnt >= 10, (tv, cell_cnt))
+
+        print('\n[5] 1장 자연어 부분 수정 · 재생성')
+        r1 = page.evaluate('() => PPTAPI.revise("핵심만 남기고 텍스트 줄여줘")')
+        page.wait_for_timeout(250)
+        ck.ok('“핵심만 남기고 줄여줘” 적용', r1 and r1.get('ok') and len(r1.get('applied', [])) > 0, r1.get('applied'))
+        ck.ok('수정 기록이 슬라이드에 저장', page.evaluate('() => (PPTAPI.getDeck().slides[3].revisions || []).length >= 1'))
+        ck.ok('수정 로그 패널 표시', '줄여' in page.inner_text('#reviseLog') or '축약' in page.inner_text('#reviseLog'), page.inner_text('#reviseLog')[:80])
+
+        r2 = page.evaluate('() => PPTAPI.revise("막대 차트 추가해줘")')
+        page.wait_for_timeout(300)
+        st = page.evaluate('() => { const s=PPTAPI.getDeck().slides[3]; const g=PPTAPI.geometry(); return {type: s.type, cats: s.chart && s.chart.cats, series: s.chart && s.chart.series && s.chart.series.length, bounds: g.bounds.length, overlaps: g.overlaps.length, overflows: g.overflows.length}; }')
+        ck.ok('“막대 차트 추가해줘” → 차트 슬라이드 변환', r2 and r2.get('ok') and st['type'] == 'chart' and len(st['cats'] or []) >= 2 and st['series'] >= 1, (r2.get('applied'), st))
+        ck.ok('차트 변환 후 기하 검사 0건', st['bounds'] == 0 and st['overlaps'] == 0 and st['overflows'] == 0, st)
+        ck.ok('편집기 레이아웃 표시 변경', 'Chart' in page.inner_text('#edLayout'), page.inner_text('#edLayout')[:50])
+
+        r3 = page.evaluate('() => PPTAPI.revise("레이아웃 바꿔줘")')
+        page.wait_for_timeout(250)
+        ck.ok('“레이아웃 바꿔줘” 동작', r3 and (len(r3.get('applied', [])) > 0), r3.get('applied') or r3.get('note'))
+
+        r4 = page.evaluate('() => PPTAPI.regenerate()')
+        page.wait_for_timeout(250)
+        ck.ok('이 슬라이드만 재생성', r4 and r4.get('ok') and page.evaluate('() => (PPTAPI.getDeck().slides[3].revisions || []).length >= 4'), r4.get('note'))
+        g2 = page.evaluate('() => { const g=PPTAPI.geometry(); return {bounds:g.bounds.length, overlaps:g.overlaps.length, overflows:g.overflows.length}; }')
+        ck.ok('수정·재생성 후 전체 기하 검사 0건', g2 == {'bounds': 0, 'overlaps': 0, 'overflows': 0}, g2)
+        page.evaluate('() => PPTAPI.closeEditor()')
+        page.wait_for_timeout(200)
+
+        # 3열로 바꾸기 (카드 슬라이드)
+        page.click('#grid .slide-card[data-slide="2"]')
+        page.wait_for_timeout(300)
+        r5 = page.evaluate('() => PPTAPI.revise("2열로 바꿔줘")')
+        page.wait_for_timeout(200)
+        r6 = page.evaluate('() => PPTAPI.revise("3열로 바꿔줘")')
+        c5 = page.evaluate('() => { const s=PPTAPI.getDeck().slides[2]; return {cols: s.cols, cards: s.cards.length}; }')
+        ck.ok('“2열로/3열로” 카드 그리드 열 전환', r5.get('ok') and r6.get('ok') and c5['cols'] == 3, (r5.get('applied'), r6.get('applied'), c5))
+        page.evaluate('() => PPTAPI.closeEditor()')
+
+        print('\n[6] 테마 변경 — 내용 유지 · 디자인 재적용')
+        before = page.evaluate('() => PPTAPI.getDeck().slides.map(s => s.title)')
+        page.evaluate('() => PPTAPI.setTheme("navy")')
+        page.wait_for_timeout(400)
+        after = page.evaluate('() => PPTAPI.getDeck().slides.map(s => s.title)')
+        ck.ok('스냅덱 테마(네이비) 적용 · 내용 유지', page.evaluate('() => PPTAPI.getDeck().themeId') == 'navy' and before == after, page.inner_text('#themeNote'))
+        page.evaluate('() => PPTAPI.setTheme("pack:ppt-consulting-precision-grid")')
+        page.wait_for_timeout(500)
+        after2 = page.evaluate('() => PPTAPI.getDeck().slides.map(s => s.title)')
+        ck.ok('Design-Diversity 팩 적용 · 내용 유지', page.evaluate('() => PPTAPI.getDeck().themeId') == 'pack:ppt-consulting-precision-grid' and before == after2, page.inner_text('#themeNote'))
+        ck.ok('팩 테마 그리드 다시 그려짐', page.locator('#grid .slide-card .sd-slide').count() == 9)
+        # 테마 모달
+        page.click('#themeBtn2')
+        page.wait_for_timeout(500)
+        ck.ok('테마 모달 — 기본 6 + 팩 60 카드', page.locator('#tmSnap .tm-card').count() == 6 and page.locator('#tmPacks .pack-card').count() == 60)
+        page.fill('#packSearch', 'IR')
+        page.wait_for_timeout(250)
+        n_ir = page.locator('#tmPacks .pack-card').count()
+        ck.ok('팩 검색 동작 (IR)', 0 < n_ir < 60, n_ir)
+        page.click('#themeClose')
+        page.wait_for_timeout(200)
+        page.evaluate('() => PPTAPI.setTheme("burgundy")')
+        page.wait_for_timeout(300)
+
+        print('\n[7] .pptx 실제 다운로드')
+        with page.expect_download(timeout=20000) as dl:
+            page.click('#downloadBtn')
+        d = dl.value
+        dl_path = os.path.join(OUT, 'pptx', 'qa_download.pptx')
+        os.makedirs(os.path.dirname(dl_path), exist_ok=True)
+        d.save_as(dl_path)
+        ck.ok('다운로드 파일명 .pptx', d.suggested_filename.endswith('.pptx'), d.suggested_filename)
+        z_ok = zipfile.is_zipfile(dl_path)
+        with zipfile.ZipFile(dl_path) as z:
+            names = z.namelist()
+        ck.ok('다운로드 파일 = ZIP/OOXML (slides·charts 포함)', z_ok and 'ppt/presentation.xml' in names and any(n.startswith('ppt/slides/slide') for n in names), (os.path.getsize(dl_path), len([n for n in names if n.startswith('ppt/slides/slide')])))
+        try:
+            from pptx import Presentation
+            prs = Presentation(dl_path)
+            ok_open = len(prs.slides) == 9
+        except Exception as e:
+            ok_open = False
+            print('   python-pptx error:', e)
+        ck.ok('python-pptx 로 다운로드 파일 열기 (9장)', ok_open)
+
+        print('\n[8] XSS 무력화 (프롬프트에 <img onerror>)')
+        xss_prompt = '<img src=x onerror="window.__xss=1"> 스타벅스 신메뉴 캠페인 성과 PPT 6장 만들어줘'
+        page.evaluate('(t) => PPTAPI.setPrompt(t)', xss_prompt)
+        page.evaluate('() => PPTAPI.runNow()')
+        page.wait_for_function('() => !PPTAPI.state().busy && PPTAPI.state().hasDeck', timeout=180000)
+        page.wait_for_timeout(400)
+        xss = page.evaluate('''() => ({
+          hit: !!window.__xss, imgs: document.querySelectorAll('#main img').length,
+          deckTitle: document.querySelector('#deckTitle').textContent,
+          deckTitleImg: !!document.querySelector('#deckTitle img'),
+          checklistImg: !!document.querySelector('#checklist img'),
+          gridImg: !!document.querySelector('#grid img')
+        })''')
+        ck.ok('onerror 스크립트 실행 안 됨', not xss['hit'], xss)
+        ck.ok('주입 태그가 DOM 요소로 만들어지지 않음', not xss['deckTitleImg'] and not xss['checklistImg'] and not xss['gridImg'], xss)
+        ck.ok('6장 요청 반영', page.evaluate('() => PPTAPI.getDeck().slides.length') == 6, page.evaluate('() => PPTAPI.getDeck().slides.length'))
+
+        print('\n[9] 첨부 CSV 기반 덱 + 필수 포함 체크리스트')
+        page.evaluate('() => location.reload()')
+        page.wait_for_load_state('networkidle')
+        page.set_input_files('#file', os.path.join(ROOT, 'tests', 'fixtures', '지점별_월별_매출_2026.csv'))
+        page.wait_for_timeout(1400)
+        fl = page.inner_text('#fileList')
+        ck.ok('첨부 파일 분석 완료 표시', '분석 완료' in fl and '지점별_월별_매출_2026.csv' in fl, fl.replace('\n', ' / ')[:120])
+        page.evaluate('() => PPTAPI.setPrompt("지점별 상반기 매출 자료로 성과 보고 PPT 9장 만들어줘. 매출 합계, 상위 지점, 하반기 개선안 포함")')
+        page.evaluate('() => PPTAPI.runNow()')
+        page.wait_for_function('() => !PPTAPI.state().busy && PPTAPI.state().hasDeck', timeout=120000)
+        page.wait_for_timeout(500)
+        att = page.evaluate('''() => {
+          const d=PPTAPI.getDeck(), qa=PPTAPI.getQa(), sp=PPTAPI.getSpec(), g=PPTAPI.geometry();
+          return {must: sp.mustInclude.map(m=>m.keyword), items: qa.items.filter(i=>i.id.indexOf('must')===0).map(i=>i.status+'|'+i.label),
+                  missing: qa.summary.missing, slides: d.slides.length, hasChart: d.slides.filter(s=>s.type==='chart').length, hasTable: d.slides.filter(s=>s.type==='table').length,
+                  bounds: g.bounds.length, overlaps: g.overlaps.length, overflows: g.overflows.length,
+                  kpiTitle: d.slides[1].title, total: d.slides[1].kpis && d.slides[1].kpis[0].value};
+        }''')
+        ck.ok('필수 포함 3개 항목 모두 pass', len(att['must']) == 3 and all(x.startswith('pass') for x in att['items']) and att['missing'] == 0, att['items'])
+        ck.ok('첨부 덱: 9장 · 표 · 차트 · 기하 0건', att['slides'] == 9 and att['hasChart'] >= 1 and att['hasTable'] >= 1 and att['bounds'] == att['overlaps'] == att['overflows'] == 0, att)
+        ck.ok('첨부 집계 KPI 계산값 반영(316,100)', '316,100' in (att['total'] or ''), (att['kpiTitle'], att['total']))
+
+        print('\n[10] 모바일 390px')
+        m = browser.new_context(viewport={'width': 390, 'height': 844}, device_scale_factor=2, is_mobile=True, has_touch=True)
+        mp = m.new_page()
+        m_err = []
+        mp.on('pageerror', lambda e: m_err.append('pageerror: ' + str(e)))
+        mp.on('console', lambda msg: m_err.append('console: ' + msg.text) if msg.type == 'error' else None)
+        mp.goto(f'http://127.0.0.1:{PORT}/', wait_until='networkidle')
+        ck.ok('모바일 홈 가로 스크롤 0 (390)', scroll_ok(mp), mp.evaluate('() => [document.documentElement.scrollWidth, window.innerWidth]'))
+        mp.evaluate('() => PPTAPI.setPrompt("삼성전자 vs SK하이닉스 비교 PPT 8장 만들어줘")')
+        mp.evaluate('() => PPTAPI.runNow()')
+        mp.wait_for_function('() => !PPTAPI.state().busy && PPTAPI.state().hasDeck', timeout=180000)
+        mp.wait_for_timeout(600)
+        ck.ok('모바일 결과 가로 스크롤 0', scroll_ok(mp), mp.evaluate('() => [document.documentElement.scrollWidth, window.innerWidth]'))
+        ck.ok('모바일 그리드 8장', mp.locator('#grid .slide-card').count() == 8)
+        mp.evaluate('() => PPTAPI.openSlide(0)')
+        mp.wait_for_timeout(400)
+        ck.ok('모바일 편집기 가로 스크롤 0', scroll_ok(mp), mp.evaluate('() => [document.documentElement.scrollWidth, window.innerWidth]'))
+        ck.ok('모바일 콘솔 오류 0', not m_err, m_err[:3])
+
+        browser.close()
+    httpd.shutdown()
+    ck.ok('데스크톱 콘솔/페이지 오류 0', not errors, errors[:3])
+
+    fails = ck.fails()
+    print('\n총 %d개 검사 · 통과 %d · 실패 %d' % (len(ck.items), len(ck.items) - len(fails), len(fails)))
+    with open(os.path.join(OUT, 'qa_ui_report.json'), 'w') as f:
+        json.dump({'total': len(ck.items), 'failed': len(fails), 'items': ck.items}, f, ensure_ascii=False, indent=1)
+    return 0 if not fails else 1
+
+
+if __name__ == '__main__':
+    sys.exit(main())

@@ -1,0 +1,296 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' https://api.openai.com https://ko.wikipedia.org https://en.wikipedia.org https://www.wikidata.org https://api.openalex.org https://api.crossref.org https://hn.algolia.com https://api.worldbank.org https://api.duckduckgo.com; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'">
+<meta name="description" content="SnapDeck Studio — 자료조사·글쓰기·디자인·검수 4개 전문 에이전트가 스냅덱 스타일 PPT를 만들고, 그리드에서 고치고, 편집 가능한 네이티브 .pptx로 내려받습니다.">
+<meta name="theme-color" content="#5C1220">
+<title>SnapDeck Studio — 멀티 에이전트 PPT 스튜디오</title>
+<link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<a class="skip" href="#main">본문으로 건너뛰기</a>
+
+<header class="topbar">
+  <div class="brand">
+    <span class="brand-mark" aria-hidden="true">
+      <svg viewBox="0 0 32 32" width="28" height="28">
+        <rect x="1.5" y="1.5" width="29" height="29" rx="8" fill="none" stroke="currentColor" stroke-opacity=".25"/>
+        <rect x="7" y="9" width="18" height="10" rx="2" fill="currentColor" opacity=".9"/>
+        <circle cx="11" cy="22" r="3" fill="none" stroke="currentColor" stroke-width="1.6"/>
+        <circle cx="17" cy="22" r="3" fill="none" stroke="currentColor" stroke-width="1.6"/>
+        <circle cx="23" cy="22" r="3" fill="none" stroke="currentColor" stroke-width="1.6"/>
+      </svg>
+    </span>
+    <span class="brand-text">
+      <strong>SNAP<em>DECK</em> <span>Studio</span></strong>
+      <small>4-AGENT PPT STUDIO</small>
+    </span>
+  </div>
+  <nav class="steps" aria-label="진행 단계">
+    <span class="step-pill is-active" data-step="1"><b>1</b> 요청·자료</span>
+    <span class="step-pill" data-step="2"><b>2</b> 에이전트·그리드</span>
+    <span class="step-pill" data-step="3"><b>3</b> 편집·PPTX</span>
+  </nav>
+  <div class="top-actions">
+    <button id="resetBtn" class="ghost-btn" type="button" hidden>새로 만들기</button>
+    <a class="ghost-btn" href="https://github.com/miracle2617/ppt-agent-studio" target="_blank" rel="noopener">GitHub</a>
+  </div>
+</header>
+
+<main id="main">
+  <!-- ============================== STEP 1 ============================== -->
+  <section class="panel input-panel" id="step1" aria-label="1단계 — 요청과 자료">
+    <div class="hero">
+      <p class="kicker">SNAPDECK-STYLE · MULTI-AGENT PRESENTATION STUDIO</p>
+      <h1>한 줄 요청으로,<br>4개 에이전트가 <span class="hl">PPT</span>를 만듭니다.</h1>
+      <p class="hero-sub">자료조사 · 글쓰기·요구사항 · 디자인 · 일관성 검수 에이전트가 차례로 실행됩니다. 슬라이드를 클릭해 직접 고치고, 표·차트·도형까지 편집되는 <b>네이티브 .pptx</b>로 내려받으세요.</p>
+      <div class="hero-stats" aria-hidden="true">
+        <span><b>4</b> 전문 에이전트</span>
+        <span><b>8</b> 목적별 레이아웃</span>
+        <span><b>66</b> 테마 (기본 6 + 60팩)</span>
+        <span><b>0</b> 지어낸 수치</span>
+      </div>
+    </div>
+
+    <div class="input-grid">
+      <div class="input-main">
+        <div class="field-head">
+          <label class="field-label" for="prompt"><span class="num">①</span> 어떤 PPT를 만들까요?</label>
+          <span class="optional">한두 문장이면 충분합니다</span>
+        </div>
+        <div class="prompt-wrap">
+          <textarea id="prompt" rows="4" spellcheck="false"
+            placeholder="예: 스타벅스 신메뉴 출시 캠페인 성과 보고서 PPT 9장 만들어줘"></textarea>
+          <div class="prompt-foot">
+            <span id="promptHint" class="hint">주제·장수·비교 대상·필수 포함 항목을 함께 적으면 요청 완수 점검표로 하나씩 대조합니다.</span>
+            <button id="clearPrompt" class="text-btn" type="button">지우기</button>
+          </div>
+        </div>
+        <div class="examples" id="examples" aria-label="예시 요청">
+          <button type="button" data-fill="스타벅스 신메뉴 출시 캠페인 성과 보고서 PPT 9장 만들어줘">스타벅스 캠페인 성과 · 9장</button>
+          <button type="button" data-fill="삼성전자 vs SK하이닉스 비교 PPT 8장 만들어줘">삼성전자 vs SK하이닉스 · 8장</button>
+          <button type="button" data-fill="지점별 상반기 매출 자료로 성과 보고 PPT 9장 만들어줘. 매출 합계, 상위 지점, 하반기 개선안 포함">첨부 자료 · 지점 매출 보고</button>
+          <button type="button" data-fill="2026년 반도체 시장 동향과 주요 기업 전략 PPT 10장 만들어줘">시장 동향 · 10장</button>
+        </div>
+
+        <div class="upload-row">
+          <div class="field-head">
+            <label class="field-label" for="file"><span class="num">②</span> 자료가 있으면 올려 주세요</label>
+            <span class="optional">선택 · Excel·CSV·PDF·Word·PPT·사진</span>
+          </div>
+          <label class="drop" id="drop">
+            <input id="file" type="file" multiple>
+            <span class="drop-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="22" height="22"><path d="M12 16V4m0 0L7.5 8.5M12 4l4.5 4.5M4 15v3.5A1.5 1.5 0 0 0 5.5 20h13a1.5 1.5 0 0 0 1.5-1.5V15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </span>
+            <span class="drop-text"><strong>파일 올리기</strong><em>끌어다 놓아도 됩니다 · .xlsx .csv .pdf .docx .pptx .txt .md · 사진</em></span>
+          </label>
+          <ul id="fileList" class="files" aria-live="polite"></ul>
+        </div>
+      </div>
+
+      <aside class="input-side">
+        <div class="field-head">
+          <span class="field-label"><span class="num">③</span> 테마를 고르세요</span>
+          <span class="optional">나중에 바꿔도 내용 유지</span>
+        </div>
+        <div class="theme-row" id="themeRow" role="radiogroup" aria-label="스냅덱 테마"></div>
+        <button id="packBtn" class="pack-btn" type="button">
+          <span>Design-Diversity <b>60개 디자인 팩</b>에서 고르기</span>
+          <span aria-hidden="true">→</span>
+        </button>
+        <div id="themeNote" class="theme-note">버건디 컨설팅 · 스냅덱 기본 테마</div>
+
+        <div class="opts">
+          <label class="switch">
+            <input id="webSearch" type="checkbox" checked>
+            <span class="switch-track" aria-hidden="true"><i></i></span>
+            <span class="switch-copy">
+              <strong>웹에서 실제 자료 조사</strong>
+              <em>위키백과(한/영) · Wikidata · OpenAlex · Crossref · Hacker News · World Bank WDI</em>
+            </span>
+          </label>
+          <details class="byok">
+            <summary>고급 — OpenAI 키 (BYOK, 선택)</summary>
+            <label class="sr-only" for="apiKey">OpenAI API 키</label>
+            <input id="apiKey" type="password" autocomplete="off" spellcheck="false" placeholder="sk-... (이 브라우저 탭에서만 사용)">
+            <p class="mini">키는 서버에 저장·전송하지 않습니다. 입력하면 <b>web_search_preview</b> 실시간 검색과 사진 설명에만 씁니다.</p>
+          </details>
+        </div>
+
+        <button id="runBtn" class="primary-btn run-btn" type="button">
+          <span class="btn-label">4개 에이전트로 PPT 만들기</span>
+          <span class="btn-arrow" aria-hidden="true">→</span>
+        </button>
+        <p class="run-note" id="runNote">보통 10~30초 걸립니다. 실행이 끝나면 슬라이드를 클릭해 바로 편집할 수 있습니다.</p>
+      </aside>
+    </div>
+  </section>
+
+  <!-- ============================== STEP 2 ============================== -->
+  <section class="panel result-panel" id="step2" hidden aria-label="2단계 — 에이전트 실행과 슬라이드 그리드">
+    <div class="result-head">
+      <div class="result-title">
+        <p class="kicker">STEP 2 · LIVE AGENT PIPELINE &amp; GRID</p>
+        <h2 id="deckTitle">4개 에이전트가 차례로 만듭니다</h2>
+        <p id="deckSub" class="result-sub">아직 실행 전입니다.</p>
+      </div>
+      <div class="result-actions">
+        <span id="deckMeta" class="meta-badge" hidden></span>
+        <button id="editPromptBtn" class="ghost-btn" type="button">요청·자료 수정</button>
+        <button id="downloadBtn" class="primary-btn small" type="button" disabled>
+          <span>PPTX 내려받기</span>
+          <span aria-hidden="true">↓</span>
+        </button>
+      </div>
+    </div>
+
+    <div class="pipeline" aria-label="에이전트 실행 현황">
+      <div class="pipeline-bar" aria-hidden="true"><i id="pipelineFill"></i></div>
+      <div class="agents" id="agents"></div>
+    </div>
+
+    <div class="workspace-grid">
+      <div class="grid-col">
+        <div class="col-head">
+          <h3>슬라이드 그리드 <span id="slideCount" class="count-badge">0장</span></h3>
+          <div class="col-tools">
+            <span class="hint">슬라이드를 누르면 확대 편집</span>
+            <button id="themeBtn2" class="text-btn" type="button">테마 바꾸기</button>
+          </div>
+        </div>
+        <div id="grid" class="slide-grid" aria-live="polite"></div>
+        <div id="emptyGrid" class="empty-grid">
+          <p>에이전트가 슬라이드를 만들면 여기에 카드 그리드로 표시됩니다.</p>
+        </div>
+      </div>
+      <aside class="side-col">
+        <section class="side-card checklist-card" id="checklistCard" aria-label="요청 완수 점검">
+          <div class="side-head"><h3>요청 완수 점검</h3><span id="checkSummary" class="pill muted">대기</span></div>
+          <ul id="checklist" class="checklist"></ul>
+        </section>
+        <section class="side-card sources-card" id="sourcesCard" aria-label="출처·자료">
+          <div class="side-head"><h3>출처·자료</h3><span id="sourceCount" class="pill muted">0</span></div>
+          <ul id="sources" class="sources"></ul>
+        </section>
+      </aside>
+    </div>
+  </section>
+
+  <!-- ============================== STEP 3: EDITOR ============================== -->
+  <div id="editor" class="editor" hidden role="dialog" aria-modal="true" aria-labelledby="edTitle">
+    <div class="editor-backdrop" id="editorBackdrop"></div>
+    <div class="editor-panel">
+      <header class="editor-head">
+        <div class="editor-title">
+          <p class="kicker">STEP 3 · SLIDE EDIT &amp; REVISE</p>
+          <h2 id="edTitle">슬라이드 편집</h2>
+        </div>
+        <div class="editor-nav">
+          <button id="edPrev" class="ghost-btn" type="button">← 이전</button>
+          <span id="edCount" class="count-badge">1 / 9</span>
+          <button id="edNext" class="ghost-btn" type="button">다음 →</button>
+          <button id="edClose" class="ghost-btn close-btn" type="button" aria-label="편집 닫기">닫기 ✕</button>
+        </div>
+      </header>
+      <div class="editor-body">
+        <div class="editor-stage">
+          <div id="edFrame" class="slide-frame big"></div>
+          <p class="edit-hint"><span class="dot"></span> 점선으로 표시된 제목·본문·KPI·표 칸을 누르면 바로 수정할 수 있습니다. 수정 후 바깥을 누르면 반영됩니다.</p>
+        </div>
+        <aside class="editor-side">
+          <section class="side-card">
+            <h3>이 슬라이드만 자연어로 수정</h3>
+            <div class="revise-box">
+              <label class="sr-only" for="reviseInput">수정 요청</label>
+              <input id="reviseInput" type="text" placeholder="예: 핵심만 남기고 텍스트 줄여줘" autocomplete="off">
+              <button id="reviseBtn" class="primary-btn small" type="button">적용</button>
+            </div>
+            <div class="chips" id="reviseChips" aria-label="빠른 수정 예시">
+              <button type="button" data-r="핵심만 남기고 텍스트 줄여줘">핵심만 남기고 줄여줘</button>
+              <button type="button" data-r="막대 차트 추가해줘">막대 차트 추가</button>
+              <button type="button" data-r="레이아웃 바꿔줘">레이아웃 바꿔줘</button>
+              <button type="button" data-r="표로 바꿔줘">표로 바꿔줘</button>
+              <button type="button" data-r="내용 보강해줘">내용 보강</button>
+              <button type="button" data-r="3열로 바꿔줘">3열로</button>
+              <button type="button" data-r="2열로 바꿔줘">2열로</button>
+            </div>
+            <button id="regenBtn" class="ghost-btn wide" type="button">이 슬라이드만 다시 생성 ↻</button>
+            <div id="reviseLog" class="revise-log" aria-live="polite"></div>
+          </section>
+          <section class="side-card">
+            <h3>레이아웃 · 테마</h3>
+            <p id="edLayout" class="ed-layout">—</p>
+            <p class="mini">테마를 바꿔도 슬라이드 내용은 그대로 유지되고 디자인만 즉시 다시 적용됩니다. 모든 텍스트·표·차트는 .pptx에서도 직접 편집됩니다.</p>
+            <button id="edThemeBtn" class="ghost-btn wide" type="button">테마 바꾸기</button>
+          </section>
+        </aside>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============================== THEME MODAL ============================== -->
+  <div id="themeModal" class="modal" hidden role="dialog" aria-modal="true" aria-labelledby="tmTitle">
+    <div class="modal-backdrop" id="themeBackdrop"></div>
+    <div class="modal-panel">
+      <header class="modal-head">
+        <div>
+          <p class="kicker">DESIGN SYSTEM · 66 THEMES</p>
+          <h2 id="tmTitle">테마 · 디자인 팩 선택</h2>
+        </div>
+        <button id="themeClose" class="ghost-btn close-btn" type="button">닫기 ✕</button>
+      </header>
+      <div class="modal-body">
+        <div class="tm-section">
+          <h3>스냅덱 기본 테마 6종</h3>
+          <div id="tmSnap" class="tm-grid"></div>
+        </div>
+        <div class="tm-section">
+          <div class="tm-pack-head">
+            <h3>Design-Diversity PPT 60팩</h3>
+            <div class="tm-search">
+              <label class="sr-only" for="packSearch">디자인 팩 검색</label>
+              <input id="packSearch" type="search" placeholder="팩 이름·키워드 검색 (예: 컨설팅, IR, 다크)">
+            </div>
+          </div>
+          <div id="packGroups" class="tm-groups" role="tablist" aria-label="디자인 팩 분류"></div>
+          <div id="tmPacks" class="tm-grid packs"></div>
+          <p id="packEmpty" class="tm-empty" hidden>검색 결과가 없습니다.</p>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+</main>
+
+<footer class="site-foot">
+  <span>SnapDeck Studio — 자료조사 · 글쓰기·요구사항 · 디자인 · 검수 4개 에이전트</span>
+  <span class="foot-sep">·</span>
+  <span>웹검색은 공개 API만 사용하며, 검색 0건 수치는 지어내지 않습니다.</span>
+  <span class="foot-sep">·</span>
+  <span>네이티브 OOXML(.pptx) · 무의존성 클라이언트 빌드</span>
+</footer>
+
+<script src="js/core.js"></script>
+<script src="js/zip.js"></script>
+<script src="js/xlfn.js"></script>
+<script src="js/xlsx-adv.js"></script>
+<script src="js/xlsx.js"></script>
+<script src="js/chartkit.js"></script>
+<script src="js/design-packs.js"></script>
+<script src="js/websearch.js"></script>
+<script src="js/file-read.js"></script>
+<script src="js/pdf.js"></script>
+<script src="js/xlsx-read.js"></script>
+<script src="js/image.js"></script>
+<script src="js/ingest.js"></script>
+<script src="js/snapdeck.js"></script>
+<script src="js/pptx.js"></script>
+<script src="js/agents.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
