@@ -353,6 +353,87 @@ def main():
             ck.ok('문체 게이트 통과 — ' + nm, ds['concise'] == 'pass' and (ds['copy'] or {}).get('ai', 0) == 0 and (ds['copy'] or {}).get('encoded', 0) == 0 and (ds['copy'] or {}).get('trunc', 0) == 0 and (ds['copy'] or {}).get('layoutTrunc', 0) == 0, ds['copy'])
         ck.ok('4가지 주제가 서로 다른 슬라이드 구성·순서로 생성 (기존 비교·캠페인 포함 6종)', len(set(sigs.values())) == len(sigs), [v.replace('>', ' > ')[:110] for v in sigs.values()])
 
+        print('\n[12] 6대 발표 포맷 · 슬라이드별 발표자 노트·지침 (칩·자동감지·웹 편집·PPTX notesSlides)')
+        page.reload(wait_until='networkidle')
+        page.wait_for_timeout(350)
+        chips = page.evaluate('() => Array.from(document.querySelectorAll("#formatChips .format-chip")).map(b => ({id:b.dataset.format, label:b.querySelector("strong").textContent, sub:b.querySelector("small").textContent}))')
+        ck.ok('발표 스타일 칩 7개 (자동 감지 + 6종)', len(chips) == 7 and [c['id'] for c in chips] == ['auto', 'ted', 'deep_research', 'eli10', 'pitch', 'corporate', 'storytelling'], [c['label'] for c in chips])
+        ck.ok('포맷별 이름·설명 표시', all(c['label'] and c['sub'] for c in chips), [(c['label'], c['sub']) for c in chips])
+
+        page.fill('#formatTopic', '인공지능 교육')
+        page.click('#formatChips .format-chip[data-format="ted"]')
+        page.wait_for_timeout(180)
+        pf = page.input_value('#prompt')
+        ck.ok('칩 클릭 → 선택 강조 + 주제가 들어간 프롬프트 예시 생성', page.evaluate('() => document.querySelector("#formatChips .format-chip.is-on").dataset.format') == 'ted' and '인공지능 교육' in pf and 'TED' in pf, pf[:100])
+        ck.ok('프롬프트 힌트에 감지 스타일 표시', '완벽한 프레젠테이션' in page.inner_text('#promptHint'), page.inner_text('#promptHint')[:100])
+        page.evaluate('() => PPTAPI.setPrompt("[주제]에 대한 전체 PPT를 슬라이드별로 만들어줘. TED강연처럼 구성해줘")')
+        page.wait_for_timeout(180)
+        ph = page.inner_text('#promptHint')
+        ck.ok('[주제] 자리 교체 안내 힌트 표시', '[주제]' in ph and any(k in ph for k in ['실제 주제', '바꿔', '넣어']), ph[:100])
+        page.evaluate('() => PPTAPI.setPrompt("내 비즈니스 \\"반려동물 원격 진료 구독 플랫폼\\"의 투자자용 피치덱을 만들어 줘")')
+        page.wait_for_timeout(180)
+        ck.ok('프롬프트 키워드로 자동 감지 (투자자용 피치덱)', page.evaluate('() => PPTAPI.getFormat()') == 'pitch' and page.evaluate('() => document.querySelector("#formatChips .format-chip.is-on").dataset.format') == 'pitch', page.evaluate('() => PPTAPI.getFormat()'))
+        ck.ok('따옴표 안 아이디어를 주제로 추출', page.evaluate('() => { const sp=SDS.agents.parseSpec(document.getElementById("prompt").value, "auto"); return sp.topic; }') == '반려동물 원격 진료 구독 플랫폼', page.evaluate('() => { const sp=SDS.agents.parseSpec(document.getElementById("prompt").value, "auto"); return sp.topic; }'))
+
+        fmt_cases = [
+            ('ted', '"인공지능 교육"에 대한 전체 PPT를 슬라이드별로 만들어줘. 제목, 핵심, 예시, 데이터, 비유, 시각자료 제안과 CTA 마무리까지 넣어줘. TED강연처럼 구성해줘', '인공지능 교육', 7, 9),
+            ('deep_research', '심층 리서치로 "인공지능 교육"에 대한 PPT를 만들어 줘. 실제 통계, 사례 연구, 전문가 인용구, 예시를 넣고 신뢰할 수 있는 출처와 참고 문헌까지 포함해 설득력 있게 구성해 줘', '인공지능 교육', 6, 9),
+            ('eli10', '초보자용 "인공지능 교육" PPT를 만들어줘. 복잡한 개념을 쉬운 설명, 비유, 단계별 논리로 풀어 10살 아이도 이해할 만큼 명확하게 구성해 줘', '인공지능 교육', 7, 9),
+            ('pitch', '내 비즈니스 "반려동물 원격 진료 구독 플랫폼"의 투자자용 피치덱을 만들어 줘. 문제, 해결책, 시장 규모, 제품, 수익 모델, 경쟁 우위, 재무 예측, 팀 소개와 최종 발표 대본까지 포함해 줘', '반려동물 원격 진료 구독 플랫폼', 10, 11),
+            ('corporate', '"인공지능 교육"에 대한 공식 기업용 PPT를 만들어 줘. 전문적인 어조로 차트, 표, SWOT 분석, 트렌드, 전망과 데이터 기반 제안까지 넣어 이사회 보고용으로 구상해 줘', '인공지능 교육', 7, 9),
+            ('storytelling', '후킹, 갈등, 여정, 인사이트, 변화 CTA 구조로 "인공지능 교육" PPT를 감성적이고 설득력 있게 만들어 줘', '인공지능 교육', 6, 9),
+        ]
+        fmt_sigs = {}
+        import base64, io
+        for fid, pr, topic, req_n, min_n in fmt_cases:
+            page.evaluate('t => PPTAPI.setPrompt(t)', pr)
+            page.wait_for_timeout(150)
+            ck.ok('프롬프트 키워드 자동 감지 — ' + fid, page.evaluate('() => PPTAPI.getFormat()') == fid, page.evaluate('() => PPTAPI.getFormat()'))
+            page.evaluate('() => PPTAPI.runNow()')
+            page.wait_for_function('() => !PPTAPI.state().busy && PPTAPI.state().hasDeck', timeout=180000)
+            page.wait_for_timeout(300)
+            d = page.evaluate('''() => { const d=PPTAPI.getDeck(), q=PPTAPI.getQa(), g=PPTAPI.geometry(), sp=PPTAPI.getSpec(); const c=q.copy||{}; return {n:d.slides.length, fmt:d.format&&d.format.id, topic:sp.topic, titles:d.slides.map(s=>s.title), roles:d.slides.map(s=>s.role), notes:d.slides.map(s=>s.notes||''), coach:d.slides.map(s=>s.coaching||''), texts:d.slides.map((s,i)=>PPTAPI.slideText(i)), gridNotes:document.querySelectorAll('#grid .slide-card .slide-card-notes').length, gridTxt:document.querySelector('#grid').innerText, summary:q.summary, fmtItem:q.items.find(i=>i.id==='format'), topicItem:q.items.find(i=>i.id==='format-topic'), notesItem:q.items.find(i=>i.id==='notes'), concise:(q.items.find(i=>i.id==='concise')||{}).status, copy:c, geo:[g.bounds.length,g.overlaps.length,g.overflows.length]}; }''')
+            fmt_sigs[fid] = '>'.join(d['roles'])
+            ck.ok(f'포맷 {fid} 자동 생성 — {d["topic"]} · {d["n"]}장', d['fmt'] == fid and d['topic'] == topic and d['n'] >= min_n, (d['fmt'], d['topic'], d['n'], d['titles'][:2]))
+            ck.ok(f'포맷 {fid} 필수 구성 {req_n}/{req_n} · 누락 0', d['fmtItem'] and d['fmtItem']['status'] == 'pass' and (str(req_n) + '/' + str(req_n)) in d['fmtItem']['label'] and d['summary']['missing'] == 0, d['fmtItem'])
+            ck.ok(f'포맷 {fid} 모든 슬라이드에 주제 텍스트 반영', d['topicItem'] and d['topicItem']['status'] == 'pass' and all(topic in t for t in d['texts']), d['topicItem'])
+            ck.ok(f'포맷 {fid} 발표자 노트·지침 전 슬라이드 생성', d['notesItem'] and d['notesItem']['status'] == 'pass' and all(len(x) > 15 for x in d['notes']) and all(len(x) > 10 for x in d['coach']) and all(topic in x for x in d['notes']), (len(d['notes']), d['notes'][0][:44]))
+            ck.ok(f'포맷 {fid} 문체 게이트 통과 · 기하 0건', d['concise'] == 'pass' and d['copy'].get('ai', 0) == 0 and d['copy'].get('encoded', 0) == 0 and d['copy'].get('trunc', 0) == 0 and d['copy'].get('layoutTrunc', 0) == 0 and d['copy'].get('dashes', 9) <= 1 and d['geo'] == [0, 0, 0], (d['copy'], d['geo']))
+            ck.ok(f'포맷 {fid} 그리드 카드에 발표자 노트 표시', d['gridNotes'] == d['n'] and '발표자 노트' in d['gridTxt'], d['gridNotes'])
+            if fid == 'pitch':
+                ck.ok('피치덱: 표지~최종 발표 대본 11장 구성', d['n'] == 11 and '발표 대본' in d['titles'][-2] and d['roles'][-2] == 'script', d['titles'][-2:])
+                page.evaluate('() => PPTAPI.openSlide(0)')
+                page.wait_for_timeout(350)
+                ck.ok('편집기 하단 발표자 노트·지침 영역', page.is_visible('#edNotes') and page.locator('#edNotesInput[contenteditable="true"]').count() == 1 and page.locator('#edCoachingInput[contenteditable="true"]').count() == 1, page.inner_text('#edNotes')[:50])
+                old_note = page.evaluate('() => PPTAPI.getDeck().slides[0].notes')
+                ck.ok('편집기 노트 필드에 현재 노트 표시', old_note[:20] in page.inner_text('#edNotesInput'), old_note[:30])
+                new_note = '라이브에서 고친 발표자 노트: 반려동물 원격 진료 구독 플랫폼의 첫 문장을 천천히 말한다.'
+                page.evaluate('''(txt) => { const el=document.getElementById('edNotesInput'); el.focus(); el.textContent=txt; el.dispatchEvent(new FocusEvent('focusout', {bubbles:true})); }''', new_note)
+                page.wait_for_timeout(350)
+                edited = page.evaluate('() => PPTAPI.getDeck().slides[0].notes')
+                ck.ok('발표자 노트 인라인 수정 → 모델·그리드 반영', edited == new_note and new_note[:20] in page.inner_text('#grid .slide-card[data-slide="0"] .scn-text'), edited[:36])
+                edited_c = '라이브에서 고친 발표 지침: 시선을 맞추고 60초에 맞춘다.'
+                page.evaluate('''(txt) => { const el=document.getElementById('edCoachingInput'); el.focus(); el.textContent=txt; el.dispatchEvent(new FocusEvent('focusout', {bubbles:true})); }''', edited_c)
+                page.wait_for_timeout(350)
+                ck.ok('발표 지침 인라인 수정 → 모델 반영', page.evaluate('() => PPTAPI.getDeck().slides[0].coaching') == edited_c)
+                b64 = page.evaluate('() => PPTAPI.buildPptxBase64()')
+                zdata = zipfile.ZipFile(io.BytesIO(base64.b64decode(b64)))
+                nslides = [x for x in zdata.namelist() if x.startswith('ppt/notesSlides/notesSlide') and x.endswith('.xml')]
+                notes_xml = zdata.read('ppt/notesSlides/notesSlide1.xml').decode('utf-8')
+                ck.ok('PPTX notesSlides 파트 11장 + [Content_Types] 등록', len(nslides) == 11 and 'notesSlide1.xml' in zdata.read('[Content_Types].xml').decode(), len(nslides))
+                ck.ok('PPTX 노트 슬라이드에 편집한 노트·지침 반영', new_note in notes_xml and edited_c in notes_xml)
+                pth = os.path.join(OUT, 'pptx', 'qa_format_pitch_notes.pptx')
+                os.makedirs(os.path.dirname(pth), exist_ok=True)
+                with open(pth, 'wb') as f:
+                    f.write(base64.b64decode(b64))
+                from pptx import Presentation
+                prs = Presentation(pth)
+                got = [prs.slides[i].notes_slide.notes_text_frame.text for i in range(len(prs.slides))]
+                ck.ok('python-pptx slide.notes_slide.notes_text_frame.text 로 11장 노트 확인', len(prs.slides) == 11 and all('발표자 노트' in t and '발표 지침' in t for t in got) and new_note in got[0], [t[:22] for t in got[:2]])
+                page.evaluate('() => PPTAPI.closeEditor()')
+        ck.ok('6개 포맷이 서로 다른 슬라이드 구성·순서로 생성', len(set(fmt_sigs.values())) == 6, [v[:56] for v in fmt_sigs.values()])
+        ck.ok('포맷 선택 후 결과 화면 가로 스크롤 0', scroll_ok(page))
+
         browser.close()
     httpd.shutdown()
     ck.ok('데스크톱 콘솔/페이지 오류 0', not errors, errors[:3])

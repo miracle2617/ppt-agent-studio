@@ -10,6 +10,8 @@
      - 슬라이드 안 도형 id 중복이 없는지
      - 빈 텍스트상자(a:p 없음) 없는지
   5) python-pptx 로 교차 열기 — 슬라이드 수, 텍스트·표·차트 네이티브 객체 수 확인
+  6) 발표자 노트 — ppt/notesSlides/notesSlideN.xml 이 슬라이드마다 있고,
+     python-pptx slide.notes_slide.notes_text_frame.text 로 노트·지침이 실제 읽히는지 확인
 
 사용: python3 tests/qa_ooxml.py [파일들...]   (없으면 tests/out/pptx/*.pptx)
 종료코드 0 = 위반 0건
@@ -255,7 +257,7 @@ def validate(path):
                 issues.append('%s: %s → 없는 파트 %s' % (name, part, target))
 
     # 슬라이드 감사
-    totals = {'slides': 0, 'shapes': 0, 'text': 0, 'tables': 0, 'charts': 0, 'charts_xml': 0, 'media_xlsx': 0}
+    totals = {'slides': 0, 'shapes': 0, 'text': 0, 'tables': 0, 'charts': 0, 'charts_xml': 0, 'media_xlsx': 0, 'notes_slides': 0, 'pptx_notes': 0}
     for part in sorted(parts):
         if re.match(r'ppt/slides/slide\d+\.xml$', part):
             iss, st = audit_slide(parts[part], name, part)
@@ -267,6 +269,8 @@ def validate(path):
             totals['charts_xml'] += 1
         if re.match(r'ppt/embeddings/.*\.xlsx$', part):
             totals['media_xlsx'] += 1
+        if re.match(r'ppt/notesSlides/notesSlide\d+\.xml$', part):
+            totals['notes_slides'] += 1
 
     # python-pptx 교차 열기
     try:
@@ -291,8 +295,29 @@ def validate(path):
             issues.append('%s: python-pptx 표 수 불일치 %d != %d' % (name, pptx_tables, totals['tables']))
         if pptx_charts != totals['charts']:
             issues.append('%s: python-pptx 차트 수 불일치 %d != %d' % (name, pptx_charts, totals['charts']))
-        for sh in (prs.slides[0].shapes if len(prs.slides) else []):
-            pass
+        # 발표자 노트: 모든 슬라이드에서 python-pptx 로 노트·지침 텍스트가 읽혀야 한다
+        pptx_notes = 0
+        note_bad = []
+        for idx in range(len(prs.slides)):
+            try:
+                sl = prs.slides[idx]
+                ntf = sl.notes_slide.notes_text_frame
+                ntxt = (ntf.text or '').strip() if ntf is not None else ''
+            except Exception as e:
+                ntxt = ''
+            if ntxt and '발표자 노트' in ntxt and len(ntxt) >= 30:
+                if '발표 지침' not in ntxt:
+                    note_bad.append(idx + 1)
+                pptx_notes += 1
+            else:
+                note_bad.append(idx + 1)
+        totals['pptx_notes'] = pptx_notes
+        if totals['notes_slides'] < totals['slides']:
+            issues.append('%s: notesSlide 파트 부족 %d < 슬라이드 %d' % (name, totals['notes_slides'], totals['slides']))
+        if pptx_notes != totals['slides']:
+            issues.append('%s: python-pptx 발표자 노트 누락 %d/%d (슬라이드 %s)' % (name, pptx_notes, totals['slides'], note_bad[:8]))
+        elif note_bad:
+            issues.append('%s: 발표 지침 문단 누락 %s' % (name, note_bad[:8]))
     except Exception as e:
         issues.append('%s: python-pptx 열기 실패 — %s: %s' % (name, type(e).__name__, str(e)[:160]))
 
@@ -313,9 +338,10 @@ def main():
         status = 'OK · 위반 0' if not issues else '위반 %d' % len(issues)
         info = ''
         if totals:
-            info = ' | 슬라이드 %d · 도형 %d · 텍스트 %d · 표 %d · 차트 %d · 임베디드 xlsx %d · python-pptx 열기 OK' % (
+            info = ' | 슬라이드 %d · 도형 %d · 텍스트 %d · 표 %d · 차트 %d · 임베디드 xlsx %d · 발표자 노트 %d/%d · python-pptx 열기 OK' % (
                 totals.get('slides', 0), totals.get('shapes', 0), totals.get('text', 0),
-                totals.get('tables', 0), totals.get('charts', 0), totals.get('media_xlsx', 0))
+                totals.get('tables', 0), totals.get('charts', 0), totals.get('media_xlsx', 0),
+                totals.get('pptx_notes', 0), totals.get('slides', 0))
         print('%-46s %7.1f KB  %s%s' % (os.path.basename(f), os.path.getsize(f) / 1024, status, info))
         for i in issues[:10]:
             print('   -', i)

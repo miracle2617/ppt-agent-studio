@@ -580,10 +580,14 @@
 
   function cleanTopic(raw) {
     var t = trim(raw);
+    /* 따옴표로 감싼 주제·아이디어가 있으면 그것을 주제로 쓴다 */
+    var qt = t.match(/["“'‘「『]([^"”'’」』\[\]]{1,40})["”'’」』]/);
+    if (qt && trim(qt[1]).length >= 2 && !/^(?:만들어|부탁|주세요|네|아니)/.test(trim(qt[1]))) return trim(qt[1]);
     /* 첫 문장(핵심 요청)만 사용 — 뒤 문장은 조건/지시 */
     var first = t.split(/\n|(?<=[.!?])\s/)[0].replace(/[.。!?]\s*$/, '');
     t = first;
     t = t.replace(/^\s*(?:첨부(?:한|된|해\s*준)?|올린|아래의|이)\s+/, '');
+    t = t.replace(/^(?:초보자용|기업용|공식\s*기업용|심층\s*리서치로|스토리텔링\s*구조로|TED\s*강연\s*스타일로)\s*/i, '');
     for (var i = 0; i < 4; i++) {
       t = t.replace(/(?:을|를|의)?\s*(?:\d+\s*(?:장|페이지|슬라이드|컷|p\.?))\s*(?:짜리|분량)?/gi, ' ');
       t = t.replace(/^\s*(?:총|약)?\s*/,'');
@@ -594,7 +598,12 @@
       t = t.replace(/\s*(?:ppt|pptx|파워포인트)\s*$/i, '');
       t = t.replace(/\s+\d+\s*(?:장|페이지|슬라이드|컷)\s*$/i, '');
       t = t.replace(/\s*자료(?:로|를|의|은|는)?\s*/g, ' ');
-      t = t.replace(/^(?:20\d\d\s*년?도?\s*)?(?:에\s*대한|관한|대한)\s*/,'');
+      t = t.replace(/\s*(?:에\s*대한|에\s*관한|관한)\s*/g, ' ');
+      t = t.replace(/\s*(?:전체|공식|기업용|초보자용)\s*/gi, ' ');
+      t = t.replace(/\s*(?:ppt|pptx|프레젠테이션)\s*(?:를|을|의|로|은|는)?\s*/gi, ' ');
+      t = t.replace(/\s*슬라이드별(?:로)?\s*/gi, ' ');
+      t = t.replace(/\s*(?:TED\s*강연처럼|TED처럼)\s*/gi, ' ');
+      t = t.replace(/\s*(?:을|를|의|은|는)\s*$/, '');
       t = t.replace(/^\s*[\"'“”‘’「」『』]+|[\"'“”‘’「」『』]+\s*$/g, '');
       t = trim(t);
       if (t === before) break;
@@ -602,6 +611,61 @@
     /* 비교 표현 끝의 '비교' 제거(별도 필드로 보관) */
     t = t.replace(/\s*(?:비교\s*분석|비교|차이\s*점?|차이)\s*$/,'').trim();
     return t || trim(raw).slice(0, 40);
+  }
+
+  /* ================================================== 6대 발표 포맷 */
+  var FORMATS = [
+    { id: 'ted', label: '완벽한 프레젠테이션', sub: 'TED 강연형', badge: 'TED 강연', sample: '인공지능 교육',
+      desc: '오프닝 질문 → 핵심 메시지 → 예시 → 데이터 → 비유 → 시각자료 → CTA',
+      template: function (t) { return '"' + t + '"에 대한 전체 PPT를 슬라이드별로 만들어줘. 제목, 핵심, 예시, 데이터, 비유, 시각자료 제안과 CTA 마무리까지 넣어줘. TED강연처럼 구성해줘'; },
+      test: /(TED\s*강연|TED|강연처럼|강연\s*구성|시각\s*자료\s*제안|완벽한\s*프레젠테이션)/i },
+    { id: 'deep_research', label: '심층 리서치', sub: '통계·사례·인용·출처', badge: '심층 리서치', sample: '인공지능 교육',
+      desc: '핵심 결론 → 실제 통계 → 사례 연구 → 인용구 → 적용 예시 → 출처',
+      template: function (t) { return '심층 리서치로 "' + t + '"에 대한 PPT를 만들어 줘. 실제 통계, 사례 연구, 전문가 인용구, 예시를 넣고 신뢰할 수 있는 출처와 참고 문헌까지 포함해 설득력 있게 구성해 줘'; },
+      test: /(심층\s*리서치|심층\s*조사|사례\s*연구|전문가\s*인용|인용구|참고\s*문헌|설득력\s*있게)/ },
+    { id: 'eli10', label: '쉬운 설명', sub: '10살 눈높이', badge: '쉬운 설명', sample: '인공지능 교육',
+      desc: '큰 질문 → 쉬운 설명 → 일상 비유 → 단계별 논리 → 예시 → 정리·퀴즈',
+      template: function (t) { return '초보자용 "' + t + '" PPT를 만들어줘. 복잡한 개념을 쉬운 설명, 비유, 단계별 논리로 풀어 10살 아이도 이해할 만큼 명확하게 구성해 줘'; },
+      test: /(초보자용|초보자|10살|열\s*살|아이도\s*이해|쉬운\s*설명|쉽게\s*설명|단계별\s*논리)/ },
+    { id: 'pitch', label: '투자자용 피치덱', sub: '문제→해결→시장→재무', badge: 'IR PITCH', sample: '반려동물 원격 진료 구독 플랫폼',
+      desc: '표지 → 문제 → 해결 → 시장 → 제품 → 수익 → 경쟁 → 재무 → 팀 → 대본',
+      template: function (t) { return '내 비즈니스 "' + t + '"의 투자자용 피치덱을 만들어 줘. 문제, 해결책, 시장 규모, 제품, 수익 모델, 경쟁 우위, 재무 예측, 팀 소개와 최종 발표 대본까지 포함해 줘'; },
+      test: /(투자자용|피치덱|피치\s*덱|피치(?:\s|$)|수익\s*모델|시장\s*규모|경쟁\s*우위|재무\s*예측|팀\s*소개|최종\s*발표\s*대본)/ },
+    { id: 'corporate', label: '기업용 프레젠테이션', sub: '이사회 보고·SWOT', badge: '이사회 보고', sample: '인공지능 교육',
+      desc: '경영진 요약 → 트렌드 → 데이터 → 지표 표 → SWOT → 리스크 → 로드맵',
+      template: function (t) { return '"' + t + '"에 대한 공식 기업용 PPT를 만들어 줘. 전문적인 어조로 차트, 표, SWOT 분석, 트렌드, 전망과 데이터 기반 제안까지 넣어 이사회 보고용으로 구상해 줘'; },
+      test: /(기업용|이사회|SWOT|경영진\s*요약|공식\s*기업|전문적인\s*어조|지속가능성|존망|데이터\s*기반\s*제안)/i },
+    { id: 'storytelling', label: '스토리텔링', sub: '후킹→갈등→여정→인사이트→CTA', badge: '스토리텔링', sample: '인공지능 교육',
+      desc: '후킹 → 갈등 → 여정 → 인사이트 → 변화 → CTA',
+      template: function (t) { return '후킹, 갈등, 여정, 인사이트, 변화 CTA 구조로 "' + t + '" PPT를 감성적이고 설득력 있게 만들어 줘'; },
+      test: /(스토리텔링|후킹|갈등|여정|인사이트|감성적|변화\s*CTA)/ }
+  ];
+  var FORMAT_BY_ID = {};
+  FORMATS.forEach(function (f) { FORMAT_BY_ID[f.id] = f; });
+  function formatInfo(id) { return FORMAT_BY_ID[id] || null; }
+  function detectFormat(raw) {
+    var t = s(raw);
+    if (!t) return null;
+    var best = null, bestSc = 0;
+    FORMATS.forEach(function (f) {
+      var m = t.match(new RegExp(f.test.source, 'gi'));
+      var sc = m ? m.length : 0;
+      if (f.id === 'ted' && /TED/i.test(t)) sc += 6;
+      if (f.id === 'deep_research' && /심층\s*리서치/.test(t)) sc += 4;
+      if (f.id === 'eli10' && /초보자용|10살/.test(t)) sc += 4;
+      if (f.id === 'pitch' && /투자자용|피치덱/.test(t)) sc += 4;
+      if (f.id === 'corporate' && /기업용|이사회|SWOT/i.test(t)) sc += 4;
+      if (f.id === 'storytelling' && /스토리텔링|후킹/.test(t)) sc += 4;
+      if (sc > bestSc) { bestSc = sc; best = f; }
+    });
+    return best;
+  }
+  function hasTopicPlaceholder(raw) { return /\[(주제|아이디어)\]/.test(s(raw)); }
+  function fillFormatPrompt(id, topic) {
+    var f = formatInfo(id);
+    if (!f) return '';
+    var t = trim(topic).replace(/^\[(주제|아이디어)\]$/, '');
+    return f.template(t || f.sample || '인공지능 교육');
   }
 
   var KO_NUM = { '한': 1, '두': 2, '세': 3, '네': 4, '다섯': 5, '여섯': 6, '일곱': 7, '여덟': 8, '아홉': 9, '열': 10 };
@@ -714,9 +778,11 @@
     return '';
   }
 
-  function parseSpec(prompt) {
+  function parseSpec(prompt, formatId) {
     var raw = trim(prompt);
     var topic = cleanTopic(raw);
+    var fmt = (formatId && formatId !== 'auto') ? formatInfo(formatId) : null;
+    if (!fmt) fmt = detectFormat(raw);
     var compare = [];
     if (ATC.websearch && ATC.websearch.splitTargets) {
       compare = (ATC.websearch.splitTargets(raw, { title: topic }) || []).slice(0, 4);
@@ -732,6 +798,14 @@
     var yr = raw.match(/(20\d\d)\s*년/);
     var year = yr ? yr[1] : '';
     var mustInclude = extractMustInclude(raw, topic);
+    if (fmt) {
+      /* 6대 포맷 템플릿에 이미 들어 있는 섹션 이름은 '필수 포함 항목'으로 중복 계산하지 않는다 */
+      var fmtWords = /^(제목|핵심|예시|예시\s*연구|데이터|비유|비유\s*메타포|시각\s*자료|시각\s*자료\s*제안|CTA|CTA\s*마무리|마무리|문제|해결책|해결|시장\s*규모|제품|수익\s*모델|경쟁\s*우위|재무\s*예측|팀\s*소개|발표\s*대본|최종\s*발표\s*대본|SWOT|SWOT\s*분석|트렌드|전망|통계|실제\s*통계|사례\s*연구|전문가\s*인용구|인용구|참고\s*문헌|출처|후킹|갈등|여정|인사이트|변화|변화\s*CTA|쉬운\s*설명|일상\s*비유|단계별\s*논리|논리|퀴즈|복습|한눈에\s*정리)/;
+      mustInclude = mustInclude.filter(function (m) {
+        var k = trim(m.keyword).replace(/\s*까지$/, '').replace(/\s*(?:와|과)\s+.*$/, '');
+        return !fmtWords.test(m.keyword) && !fmtWords.test(k) && !/시각\s*자료\s*제안|CTA\s*마무리|발표\s*대본까지|참고\s*문헌까지/.test(m.keyword);
+      });
+    }
     var outline = extractOutline(raw);
     var conditions = extractConditions(raw, slideCount);
     var title = topic;
@@ -742,6 +816,8 @@
       purpose: purpose, audience: audience, tone: tone, year: year,
       mustInclude: mustInclude, outline: outline, conditions: conditions,
       themeHint: detectTheme(raw),
+      format: fmt ? { id: fmt.id, label: fmt.label, sub: fmt.sub, badge: fmt.badge } : null,
+      topicPlaceholder: hasTopicPlaceholder(raw),
       wantsChart: /차트|그래프|시각화/.test(raw),
       wantsTable: asksTable(raw),
       wantsTimeline: /일정|로드맵|타임라인|단계별|추진\s*계획/.test(raw)
@@ -1006,7 +1082,7 @@
     var attPre = analyzeAttachments(attachmentsParsed);
     var hasNumericAtt = attPre.tables.some(function (t) { return !!t.summary; });
     var hasDocAtt = !!(attPre.docSections && attPre.docSections.length);
-    var wantsResearch = /(시장|산업|동향|전망|트렌드|비교|경쟁|기업|브랜드|조사|검색|최신|뉴스)/.test(spec.raw);
+    var wantsResearch = /(시장|산업|동향|전망|트렌드|비교|경쟁|기업|브랜드|조사|검색|최신|뉴스)/.test(spec.raw) || (spec.format && spec.format.id === 'deep_research');
     var doWeb = opts.useWeb !== false && ATC.websearch && (!(hasNumericAtt || hasDocAtt) || wantsResearch);
 
     /* ---- 웹검색 ---- */
@@ -2862,6 +2938,748 @@
     };
   }
 
+  /* ================================================== 6대 발표 포맷 덱 빌더 */
+  function fcut(t, n) {
+    t = trim(t).replace(/[—–]/g, '·').replace(/%[0-9A-Fa-f]{2}/g, ' ');
+    if (!n || t.length <= n) return t;
+    return hardTrim(t, n) || t.slice(0, n).trim();
+  }
+  function fnote(t) {
+    return trim(t).replace(/[—–]/g, '·').replace(/\.{3,}|…/g, '').replace(/%[0-9A-Fa-f]{2}/g, ' ').replace(/\s{2,}/g, ' ').trim();
+  }
+  function FC(tag, title, body, foot) {
+    var c = { tag: fcut(tag, 16), title: fcut(title, 22), body: fcut(body, 52) };
+    if (foot) c.foot = fcut(foot, 30);
+    return c;
+  }
+  function FBL(t) { return fcut(t, 34); }
+
+  function formatCtx(spec, research) {
+    var ctx = { kpis: [], kpiSlide: null, chartSlide: null, facts: [], sources: [], webSources: [], figures: [], sections: research.sections || [], att: research.attachments || {} };
+    try { ctx.kpiSlide = mkKpiGeneral(spec, research); } catch (e1) { ctx.kpiSlide = null; }
+    if (ctx.kpiSlide && ctx.kpiSlide.kpis && ctx.kpiSlide.kpis.length) ctx.kpis = ctx.kpiSlide.kpis.slice(0, 4);
+    if (!ctx.kpis.length) { try { ctx.kpis = metricKpisFromWeb(research, spec).slice(0, 4); } catch (e2) { ctx.kpis = []; } }
+    try { ctx.chartSlide = mkChartSlide(spec, research, ''); } catch (e3) { ctx.chartSlide = null; }
+    try { ctx.facts = (keyStatements(research, spec, 8, 34) || []).map(function (x) { return fcut(x, 34); }).filter(Boolean); } catch (e4) { ctx.facts = []; }
+    ctx.sources = (research.sources || []).filter(function (x) { return x && (x.title || x.url); });
+    ctx.webSources = ctx.sources.filter(function (x) { return /^https?:/.test(x.url || ''); });
+    var figs = (research.figures || []).concat((research.web && research.web.figures) || []);
+    ctx.figures = figs.filter(function (f, i, arr) { return f && f.label && arr.findIndex(function (o) { return o && o.label === f.label; }) === i; });
+    ctx.missingStats = !(ctx.kpis.length >= 2 || ctx.chartSlide || ctx.figures.length);
+    return ctx;
+  }
+  function fSectionLines(ctx, max, len) {
+    var out = [];
+    function push(raw) {
+      var t = prepSentence(raw);
+      if (!t || isEnglishHeavy(t)) return;
+      var h = fcut(humanizeSentence(t), len || 46);
+      if (h && h.length >= 10 && out.indexOf(h) < 0) out.push(h);
+    }
+    (ctx.sections || []).forEach(function (x) {
+      if (out.length >= max) return;
+      push(x.lead);
+      (x.bullets || []).forEach(function (b) { if (out.length < max) push(b); });
+    });
+    ((ctx.att && ctx.att.bullets) || []).forEach(function (b) { if (out.length < max) push(b); });
+    return out.slice(0, max);
+  }
+  function fExcerpts(ctx, spec, max, len) {
+    var out = fSectionLines(ctx, max, len);
+    if (out.length < max) {
+      ctx.facts.forEach(function (f) { if (out.length < max && out.indexOf(f) < 0) out.push(f); });
+    }
+    return out.slice(0, max);
+  }
+  function fStatLines(ctx, max) {
+    var out = [];
+    ctx.figures.forEach(function (f) {
+      if (out.length >= max) return;
+      var raw = String(f.label || '');
+      var parts = raw.split(/\s*[—–]\s*/);
+      var lab = fcut(parts[0] || raw, 26);
+      var val = fcut(String(f.value || (parts[1] || '')), 14);
+      var t = (val && lab.indexOf(val) < 0) ? (lab + ' ' + val) : lab;
+      t = fcut(t, 34);
+      if (t && t.length >= 8 && out.indexOf(t) < 0) out.push(t);
+    });
+    if (!out.length) ctx.facts.slice(0, max).forEach(function (f) { if (out.indexOf(f) < 0) out.push(f); });
+    return out.slice(0, max);
+  }
+  function fKpiSlide(spec, ctx, eyebrow, title, role) {
+    /* KPI 레이아웃은 카드 3장 이상일 때만 유지된다(2장 이하는 표·차트로 대신) */
+    if (ctx.kpis.length < 3) return null;
+    var tp = spec.topic || spec.title || '주제';
+    var bullets = ctx.facts.slice(0, 3);
+    if (!bullets.length) bullets = [FBL(tp + ' 공개 지표 ' + ctx.kpis.length + '건')];
+    var slide = {
+      type: 'kpi', eyebrow: fcut(eyebrow, 50), title: fcut(title, 30), role: role,
+      kpis: ctx.kpis.map(function (k) { return { label: fcut(k.label, 26), value: String(k.value), unit: String(k.unit || ''), note: fcut(k.note || '', 28) }; }),
+      bullets: bullets.map(FBL), insightTitle: '핵심 메시지',
+      source: ctx.kpiSlide && ctx.kpiSlide.source ? fcut(ctx.kpiSlide.source, 86) : ''
+    };
+    if (ctx.kpiSlide && ctx.kpiSlide.badge) slide.badge = ctx.kpiSlide.badge;
+    return slide;
+  }
+  function fChartSlide(ctx, eyebrow, title, role) {
+    if (!ctx.chartSlide) return null;
+    var c = JSON.parse(JSON.stringify(Object.assign({}, ctx.chartSlide, { image: undefined })));
+    c.eyebrow = fcut(eyebrow, 50); c.title = fcut(title, 30); c.role = role;
+    return c;
+  }
+  function fPad(slides, N, extras) {
+    var closing = slides.pop();
+    var i = 0;
+    while (slides.length < N - 1 && extras.length) {
+      var k = extras[i % extras.length];
+      var round = Math.floor(i / extras.length);
+      slides.push(k(round));
+      i += 1;
+    }
+    if (slides.length > N - 1) slides = slides.slice(0, N - 1);
+    slides.push(closing);
+    return slides;
+  }
+  function fCover(spec, role, eyebrow, badge, subtitle) {
+    return { type: 'cover', role: role, eyebrow: fcut(eyebrow, 50), badge: fcut(badge, 22), title: fcut(spec.title || spec.topic, 30), subtitle: fcut(subtitle, 70) };
+  }
+  function fClosing(spec, role, eyebrow, title, subtitle, actions) {
+    return { type: 'closing', role: role, eyebrow: fcut(eyebrow, 50), title: fcut(title, 30), subtitle: fcut(subtitle, 70),
+      actions: actions.map(function (a) { return { title: fcut(a[0], 18), body: fcut(a[1], 42) }; }) };
+  }
+  function fPlaceholderCards(spec, role, eyebrow, title, tag, body) {
+    var tp = fcut(spec.topic || '주제', 22);
+    return { type: 'cards', role: role, cols: 3, eyebrow: fcut(eyebrow, 50), title: fcut(title, 30), needsInput: true,
+      cards: [
+        FC(tag || 'SLOT', '확인 필요', body || (tp + ' 관련 자료는 내부·외부 확인 필요'), '자료 확인 필요'),
+        FC('SLOT', '입력할 내용', '담당과 출처, 기준일을 정해 한 줄씩 채운다.', '내용 입력 필요'),
+        FC('SLOT', '다음 단계', '확인된 자료만 남기고 다시 발표한다.', '내용 입력 필요')
+      ] };
+  }
+
+  /* ---------------------------------------------------- ① TED 강연형 */
+  function tedDeck(spec, research, ctx, N) {
+    var tp = fcut(spec.topic || '주제', 22);
+    var slides = [];
+    slides.push(fCover(spec, 'opening', 'TED TALK · OPENING', 'TED 강연', '지금 우리에게 ' + tp + '은 왜 중요할까요?'));
+    var ex = fExcerpts(ctx, spec, 3, 46);
+    var big = [
+      FC('BIG IDEA', '한 문장으로', '한 문장으로 말하면, ' + tp + '는 오늘의 선택을 바꾸는 질문이다.', '핵심 메시지'),
+      FC('WHY NOW', '왜 지금인가', '왜 지금인가: ' + tp + '를 미루면 기회비용이 커진다.', '강연 메시지'),
+      FC('TAKEAWAY', '기억할 한 줄', tp + ', 작은 시작이 큰 변화를 만든다.', '한 줄 메시지')
+    ];
+    slides.push({ type: 'cards', role: 'bigidea', cols: 3, eyebrow: 'TED · BIG IDEA', title: fcut('핵심 메시지 · ' + tp, 30), cards: big });
+    var exTitles = ['현장의 장면', '숫자로 본 장면', '사람의 변화'];
+    var exCards = [0, 1, 2].map(function (i) {
+      var t = ex[i];
+      if (t) return FC('EXAMPLE ' + pad2(i + 1), exTitles[i], t, '공개 자료 발췌');
+      return FC('EXAMPLE ' + pad2(i + 1), exTitles[i], tp + '의 구체 사례를 한 장면으로 적는다.', '사례 입력 필요');
+    });
+    slides.push({ type: 'cards', role: 'example', cols: 3, eyebrow: 'TED · EXAMPLE', title: fcut('구체 예시 · ' + tp, 30), cards: exCards, needsInput: !ex.length });
+    var data = fKpiSlide(spec, ctx, 'TED · DATA', '데이터 근거 · ' + tp, 'data') || fChartSlide(ctx, 'TED · DATA', '데이터 근거 · ' + tp, 'data');
+    if (!data) {
+      data = { type: 'cards', role: 'data', cols: 3, eyebrow: 'TED · DATA', title: fcut('데이터 근거 · ' + tp, 30), needsInput: true,
+        cards: [
+          FC('DATA', '확인된 통계 없음', tp + '의 공개 통계는 내부·외부 통계 확인 필요', '통계 확인 필요'),
+          FC('DATA', '찾을 수치', '규모와 변화율, 이용자 수를 정해 조사한다.', '조사 항목'),
+          FC('DATA', '근거 붙이기', '모든 숫자 옆에 출처와 기준 연도를 적는다.', '출처 표기')
+        ] };
+    }
+    slides.push(data);
+    var meta = [
+      FC('METAPHOR', '한 가지 비유', neun(tp) + ' 지도를 새로 그리는 일과 같다.'),
+      FC('WHY IT WORKS', '왜 통하나', '익숙한 경험에 빗대면 낯선 개념도 한 번에 들어온다.'),
+      FC('ON STAGE', '강연에서 쓰는 법', '비유를 먼저 던지고 ' + tp + '의 실제 모습을 이어서 보여준다.')
+    ];
+    slides.push({ type: 'cards', role: 'metaphor', cols: 3, eyebrow: 'TED · METAPHOR', title: fcut('비유·메타포 · ' + tp, 30), cards: meta });
+    var visual = [
+      FC('PHOTO', '사진 한 장', '현장 인물 중심 사진 1장으로 ' + tp + '의 순간을 먼저 보여준다.', '시각자료 제안'),
+      FC('GRAPH', '그래프 하나', '핵심 수치 하나만 남긴 막대그래프와 작은 출처 표기.', '시각자료 제안'),
+      FC('DIAGRAM', '도식 하나', '원인에서 변화와 결과로 이어지는 3칸 도식을 쓴다.', '시각자료 제안')
+    ];
+    slides.push({ type: 'cards', role: 'visual', cols: 3, eyebrow: 'TED · VISUAL', title: fcut('시각자료 제안 · ' + tp, 30), cards: visual });
+    var closing = fClosing(spec, 'cta', 'TED · CTA', '오늘의 CTA · ' + tp, '작게 시작해도 좋다. ' + tp + '의 첫걸음을 오늘 정하자.', [
+      ['1분 멈춤', tp + '에 대해 지금 떠오른 한 가지를 적어 본다.'],
+      ['한 사람과 대화', '가까운 한 사람에게 오늘 배운 점을 한 문장으로 말한다.'],
+      ['이번 주 한 걸음', tp + '를 생활에서 한 번 시도하고 결과를 남긴다.']
+    ]);
+    slides.push(closing);
+    var extras = [
+      function (r) {
+        var pre = r ? '추가 관점 ' + (r + 1) + ': ' : '';
+        return { type: 'cards', role: 'turn', cols: 3, eyebrow: 'TED · TURN', title: fcut('청중에게 묻는 질문 · ' + tp, 30), cards: [
+          FC('QUESTION 01', '지금 떠오르는 것', pre + tp + '를 듣고 가장 먼저 떠오른 장면은 무엇인가?', '청중 질문'),
+          FC('QUESTION 02', '한 가지 바꾼다면', tp + '에서 내가 가장 먼저 바꾸고 싶은 것은 무엇인가?', '청중 질문'),
+          FC('QUESTION 03', '오늘의 한 걸음', '오늘 집에 가서 ' + tp + '를 위해 할 수 있는 일은 무엇인가?', '청중 질문')
+        ] };
+      },
+      function (r) {
+        return { type: 'cards', role: 'recap', cols: 3, eyebrow: 'TED · RECAP', title: fcut('강연 요약 · ' + tp, 30), cards: [
+          FC('ONE', '하나', tp + '의 핵심은 한 문장으로 기억한다.', '강연 요약'),
+          FC('TWO', '둘', '구체 예시와 숫자로 그 문장을 뒷받침한다.', '강연 요약'),
+          FC('THREE', '셋', '오늘의 작은 실천 하나로 강연을 닫는다.', '강연 요약')
+        ] };
+      },
+      function (r) {
+        return { type: 'cards', role: 'story', cols: 3, eyebrow: 'TED · STORY', title: fcut('이야기 한 장면 · ' + tp, 30), cards: [
+          FC('SCENE 01', '첫 장면', tp + '를 처음 마주한 순간을 짧게 묘사한다.', '이야기 구성'),
+          FC('SCENE 02', '전환 장면', '생각이 바뀐 순간을 한 문장으로 보여준다.', '이야기 구성'),
+          FC('SCENE 03', '닫는 장면', '청중이 자기 이야기를 떠올릴 질문으로 닫는다.', '이야기 구성')
+        ] };
+      }
+    ];
+    return fPad(slides, N, extras);
+  }
+
+  /* ---------------------------------------------------- ② 심층 리서치형 */
+  function deepResearchDeck(spec, research, ctx, N) {
+    var tp = fcut(spec.topic || '주제', 24);
+    var slides = [];
+    slides.push(fCover(spec, 'opening', 'DEEP RESEARCH', '심층 리서치', '실제 통계와 사례, 검증 가능한 문헌으로 읽는 ' + tp));
+    var ex = fExcerpts(ctx, spec, 6, 46);
+    var facts = ctx.facts.slice(0, 3);
+    var concl = [0, 1, 2].map(function (i) {
+      var t = facts[i] || ex[i];
+      return FC('CONCLUSION ' + pad2(i + 1), ['첫째 결론', '둘째 결론', '셋째 결론'][i], t || (tp + '의 핵심 결론을 근거와 함께 적는다.'), t ? '공개 자료 기반' : '결론 입력 필요');
+    });
+    slides.push({ type: 'cards', role: 'conclusion', cols: 3, eyebrow: 'DEEP RESEARCH · CONCLUSION', title: fcut('핵심 결론 요약 · ' + tp, 30), cards: concl, needsInput: !facts.length && !ex.length });
+    var stats = fKpiSlide(spec, ctx, 'DEEP RESEARCH · STATS', '실제 통계 · ' + tp, 'stats') || fChartSlide(ctx, 'DEEP RESEARCH · STATS', '실제 통계 · ' + tp, 'stats');
+    if (!stats) {
+      var lines = fStatLines(ctx, 4);
+      if (lines.length >= 2) {
+        var rows = lines.slice(0, 4).map(function (x, i) {
+          var f = ctx.figures[i] || {};
+          return [fcut(providerLabel(f.provider, f.url) || '자료', 10), x, fcut(f.source || '공개 자료', 14)];
+        });
+        stats = { type: 'table', role: 'stats', eyebrow: 'DEEP RESEARCH · STATS', title: fcut('실제 통계 · ' + tp, 30),
+          table: { headers: ['구분', '확인된 수치', '출처'], rows: rows, weights: [1, 2.2, 1.3] },
+          insights: [FBL('공개 API에서 확보된 수치만 사용'), FBL('기준 연도와 출처를 함께 표기')], insightTitle: '통계 해석' };
+      } else {
+        stats = { type: 'cards', role: 'stats', cols: 3, eyebrow: 'DEEP RESEARCH · STATS', title: fcut('실제 통계 · ' + tp, 30), needsInput: true,
+          cards: [
+            FC('STATS', '공개 통계 없음', tp + '의 실제 통계는 내부·외부 통계 확인 필요', '통계 확인 필요'),
+            FC('STATS', '수집할 수치', '시장 규모와 성장률, 이용률을 정해 비교한다.', '조사 항목'),
+            FC('STATS', '표기 원칙', '숫자마다 출처와 기준 연도를 작게 단다.', '출처 표기')
+          ] };
+      }
+    }
+    slides.push(stats);
+    var quotes = [];
+    (ctx.sections || []).forEach(function (x) {
+      var sents = String([x.lead].concat(x.bullets || []).join(' ')).split(/(?<=[.!?。])\s+/).map(trim).filter(function (t) { return t.length >= 16 && t.length <= 140; });
+      sents.forEach(function (t) {
+        if (quotes.length >= 3) return;
+        if (quotes.some(function (q) { return q.text.slice(0, 16) === t.slice(0, 16); })) return;
+        quotes.push({ text: t, src: x.page || '', provider: x.provider || '위키백과', url: x.url || '' });
+      });
+    });
+    (research.items || []).forEach(function (it) {
+      if (quotes.length >= 3 || !it.snippet) return;
+      String(it.snippet).split(/(?<=[.!?。])\s+/).forEach(function (t) {
+        if (quotes.length >= 3) return;
+        t = trim(t);
+        if (t.length < 16 || t.length > 140) return;
+        if (quotes.some(function (q) { return q.text.slice(0, 16) === t.slice(0, 16); })) return;
+        quotes.push({ text: t, src: it.title || '', provider: it.provider || '위키백과', url: it.url || '' });
+      });
+    });
+    /* 사례 연구는 결론·인용구와 같은 문장을 반복하지 않는다 */
+    var avoid = facts.slice();
+    quotes.forEach(function (q) { avoid.push(q.text); });
+    var avoidKeys = avoid.map(function (a) { return String(a || '').replace(/\s+/g, '').slice(0, 18); }).filter(Boolean);
+    function overlapsAvoid(t) {
+      var k = String(t || '').replace(/\s+/g, '').slice(0, 18);
+      if (!k) return true;
+      return avoidKeys.some(function (k2) { return k === k2 || k2.indexOf(k) === 0 || k.indexOf(k2) === 0; });
+    }
+    var casePool = ex.filter(function (t) { return !overlapsAvoid(t); });
+    var caseFacts = ctx.facts.slice(3, 6).filter(function (t) { return !overlapsAvoid(t); });
+    var cases = [0, 1, 2].map(function (i) {
+      var t = casePool[i] || caseFacts[i];
+      return FC('CASE ' + pad2(i + 1), ['사례 01', '사례 02', '사례 03'][i], t || (tp + '의 대표 사례를 조사해 적는다.'), t ? '문헌·자료 발췌' : '사례 입력 필요');
+    });
+    slides.push({ type: 'cards', role: 'case', cols: 3, eyebrow: 'DEEP RESEARCH · CASE STUDY', title: fcut('사례 연구 · ' + tp, 30), cards: cases, needsInput: !casePool.length && !caseFacts.length });
+    var qCards;
+    if (quotes.length) {
+      qCards = quotes.slice(0, 3).map(function (q, i) {
+        var lab = providerLabel(q.provider, q.url);
+        return FC('QUOTE ' + pad2(i + 1), (lab + ' · ' + q.src).slice(0, 22), q.text, sourceLabel({ provider: q.provider, title: q.src, url: q.url }));
+      });
+    } else {
+      qCards = [
+        FC('QUOTE 01', '수집된 인용 없음', '검증 가능한 문헌·보도 발췌가 아직 없다. 내부·외부 자료 확인 필요', '원문 확인 필요'),
+        FC('QUOTE 02', '인용 원칙', '실제 인물과 원문 출처가 확인된 문장만 싣는다.', '인용 원칙'),
+        FC('QUOTE 03', '확인 방법', '1차 문헌과 공식 보도자료에서 원문을 직접 확인한다.', '확인 절차')
+      ];
+    }
+    slides.push({ type: 'cards', role: 'quotes', cols: 3, eyebrow: 'DEEP RESEARCH · QUOTES', title: fcut('전문가 인용구 · ' + tp, 30), cards: qCards, needsInput: !quotes.length,
+      source: fcut('주제: ' + spec.topic + ' · 검증된 문헌·보도 발췌만 수록', 86) });
+    var apply = [
+      FC('APPLY 01', '정책·제도', tp + '를 제도와 기준에 어떻게 반영할지 적는다.', '적용 예시'),
+      FC('APPLY 02', '현장 실행', '현장에서 바로 해 볼 수 있는 한 가지를 정한다.', '적용 예시'),
+      FC('APPLY 03', '성과 측정', '무엇을 어떤 숫자로 확인할지 지표를 정한다.', '적용 예시')
+    ];
+    slides.push({ type: 'cards', role: 'apply', cols: 3, eyebrow: 'DEEP RESEARCH · APPLY', title: fcut('적용 예시 · ' + tp, 30), cards: apply });
+    var srcCards = ctx.sources.slice(0, 4).map(function (x, i) {
+      var lab = providerLabel(x.provider, x.url);
+      var pu = prettyUrl(x.url);
+      return { tag: fcut(lab + ' ' + pad2(i + 1), 16), title: fcut(String(x.title || lab).replace(/…+/g, ''), 22), body: fcut(sourceLabel(x), 50), foot: fcut(pu ? pu.host : lab, 30) };
+    });
+    if (!srcCards.length) {
+      srcCards = [
+        FC('SOURCE', '공개 출처 없음', '확인된 공개 문헌·통계 출처가 없다. 내부·외부 통계 확인 필요', '출처 확인 필요'),
+        FC('SOURCE', '추가 조사', '정부 통계와 학술 논문, 공식 보도자료부터 찾는다.', '조사 항목'),
+        FC('SOURCE', '기록 방법', '제목과 발행 연도, 링크를 함께 남긴다.', '기록 원칙')
+      ];
+    } else if (srcCards.length < 4) {
+      srcCards.push(FC('SOURCE', '추가 참고 문헌', '같은 주제의 후속 연구와 공식 통계를 덧붙인다.', '참고 문헌'));
+    }
+    slides.push({ type: 'cards', role: 'sources', cols: srcCards.length >= 3 ? 2 : srcCards.length, eyebrow: 'DEEP RESEARCH · SOURCES', title: fcut('출처·참고 문헌 · ' + tp, 30), cards: srcCards.slice(0, 4), needsInput: !ctx.sources.length,
+      source: fcut('주제: ' + spec.topic + ' · 확인된 공개 출처 ' + ctx.webSources.length + '개', 86) });
+    var closing = fClosing(spec, 'closing', 'DEEP RESEARCH · CTA', '결론과 다음 단계 · ' + tp, '근거를 더 모으고 확인된 사실로 결정한다. ' + tp + '의 검증을 이어 가자.', [
+      ['1차 출처 확인', '인용한 수치와 문장의 원문을 직접 확인한다.'],
+      ['통계 최신화', '기준 연도가 오래된 지표는 최신 값으로 바꾼다.'],
+      ['검토 회의', '확인된 근거만 남기고 결정 사항을 정한다.']
+    ]);
+    slides.push(closing);
+    var extras = [
+      function (r) {
+        var pre = r ? '추가 점검 ' + (r + 1) + ': ' : '';
+        return { type: 'cards', role: 'method', cols: 3, eyebrow: 'DEEP RESEARCH · METHOD', title: fcut('연구 방법과 한계 · ' + tp, 30), needsInput: ctx.missingStats, cards: [
+          FC('METHOD', '분석 범위', pre + tp + ' 관련 공개 자료와 첨부 자료를 함께 검토한다.', '분석 범위'),
+          FC('GAP', '데이터 공백', ctx.missingStats ? '공개 수치가 부족해 내부·외부 통계 확인 필요' : '기준 연도와 측정 방식이 다른 수치는 따로 표기한다.', '데이터 공백'),
+          FC('CHECK', '검증 방법', '1차 출처 원문과 교차 검증으로 사실을 확인한다.', '검증 방법')
+        ] };
+      },
+      function (r) {
+        return { type: 'cards', role: 'glossary', cols: 3, eyebrow: 'DEEP RESEARCH · GLOSSARY', title: fcut('핵심 용어 정리 · ' + tp, 30), cards: [
+          FC('TERM 01', '용어 하나', tp + '에서 반복되는 핵심 용어를 쉬운 말로 푼다.', '용어 정리'),
+          FC('TERM 02', '용어 둘', '자료마다 다르게 쓰는 표현은 이 발표의 정의를 밝힌다.', '용어 정리'),
+          FC('TERM 03', '용어 셋', '단위와 기준 연도를 같은 규칙으로 맞춘다.', '용어 정리')
+        ] };
+      }
+    ];
+    return fPad(slides, N, extras);
+  }
+
+  /* ---------------------------------------------------- ③ 초보자·10살 눈높이 */
+  function eli10Deck(spec, research, ctx, N) {
+    var tp = fcut(spec.topic || '주제', 24);
+    var slides = [];
+    slides.push(fCover(spec, 'question', 'ELI10 · BIG QUESTION', '쉬운 설명', tp + ', 도대체 뭐예요? 10살도 이해할 수 있게 풀어 봅시다.'));
+    var ex = fExcerpts(ctx, spec, 3, 46);
+    slides.push({ type: 'cards', role: 'explain', cols: 3, eyebrow: 'ELI10 · EASY EXPLAIN', title: fcut('쉬운 설명 · ' + tp, 30), cards: [
+      FC('한 줄', '한 문장으로', ex[0] || ('"' + tp + '", 어렵게 들려도 핵심은 한 가지다.'), '쉬운 말로'),
+      FC('쉬운 말', '어려운 말 풀기', '어려운 용어는 일상 단어로 바꿔 말한다.', '용어 풀어쓰기'),
+      FC('왜 배울까', '왜 배울까', tp + '를 알면 생활에서 더 나은 선택을 할 수 있다.', '이유')
+    ] });
+    slides.push({ type: 'cards', role: 'metaphor', cols: 3, eyebrow: 'ELI10 · METAPHOR', title: fcut('일상 비유 · ' + tp, 30), cards: [
+      FC('비유 01', '운동처럼', neun(tp) + ' 운동을 배우는 것과 같다. 순서대로 익히면 된다.', '일상 비유'),
+      FC('비유 02', '왜 통하나', '새로운 것도 아는 것에 빗대면 금방 이해된다.', '일상 비유'),
+      FC('비유 03', '요리처럼', neun(tp) + ' 요리와 같다. 재료를 알아야 맛을 낸다.', '일상 비유')
+    ] });
+    slides.push({ type: 'timeline', role: 'steps', eyebrow: 'ELI10 · STEP BY STEP', title: fcut('단계별 논리 · ' + tp, 30), timeline: [
+      { when: '1단계', title: '먼저 알아보기', body: fcut(tp + '가 무엇인지 한 줄로 적는다.', 42) },
+      { when: '2단계', title: '왜 중요한지', body: '생활에서 어떤 일이 달라지는지 생각해 본다.' },
+      { when: '3단계', title: '예로 확인', body: fcut('가까운 예 하나를 골라 ' + tp + '에 대입해 본다.', 42) },
+      { when: '4단계', title: '내 말로 설명', body: '친구에게 10살도 알아듣게 설명해 본다.' }
+    ] });
+    var exs = ex.length ? ex : [tp + '의 가장 가까운 예를 하나 고른다.'];
+    slides.push({ type: 'cards', role: 'example', cols: 3, eyebrow: 'ELI10 · EXAMPLE', title: fcut('쉬운 예시 · ' + tp, 30), cards: [
+      FC('예시 01', '학교에서', exs[0] || ('학교에서 ' + tp + '를 배운다면 어떤 점이 달라질까?'), '쉬운 예시'),
+      FC('예시 02', '집에서', exs[1] || (tp + '는 집에서도 쉽게 찾아볼 수 있다.'), '쉬운 예시'),
+      FC('예시 03', '놀이에서', exs[2] || ('놀이를 하듯 ' + tp + '를 한 번 따라 해 본다.'), '쉬운 예시')
+    ] });
+    slides.push({ type: 'cards', role: 'recap', cols: 3, eyebrow: 'ELI10 · RECAP', title: fcut('한눈에 정리 · ' + tp, 30), cards: [
+      FC('하나', '첫째', tp + '는 한 문장으로 말할 수 있다.', '한눈에 정리'),
+      FC('둘', '둘째', '비유와 예시로 보면 훨씬 쉬워진다.', '한눈에 정리'),
+      FC('셋', '셋째', '단계별로 따라 하면 누구나 이해한다.', '한눈에 정리')
+    ] });
+    slides.push({ type: 'cards', role: 'quiz', cols: 3, eyebrow: 'ELI10 · QUIZ', title: fcut('퀴즈·복습 · ' + tp, 30), cards: [
+      FC('QUIZ 01', '무엇일까요?', '오늘 배운 한 문장으로 답해 본다.', '퀴즈'),
+      FC('QUIZ 02', '왜 중요할까요?', '생활에서 달라지는 점을 하나 말해 본다.', '퀴즈'),
+      FC('QUIZ 03', '예를 들면?', '가까운 예 하나를 골라 말해 본다.', '퀴즈')
+    ] });
+    var closing = fClosing(spec, 'cta', 'ELI10 · CTA', '오늘 해 볼 것 · ' + tp, neun(tp) + ' 이제는 내 말로 설명할 수 있다.', [
+      ['한 문장으로 말하기', '오늘 배운 것을 한 문장으로 적어 본다.'],
+      ['가족에게 설명하기', '10살 동생에게 설명하듯 쉽게 말해 본다.'],
+      ['한 가지 찾아보기', tp + '와 관련된 예를 하나 찾아 본다.']
+    ]);
+    slides.push(closing);
+    var extras = [
+      function (r) {
+        return { type: 'cards', role: 'myth', cols: 3, eyebrow: 'ELI10 · MYTH', title: fcut('흔한 오해 · ' + tp, 30), cards: [
+          FC('오해 01', '어렵다는 오해', '어려운 말을 쓰면 더 어렵게 느껴질 뿐이다.', '바로잡기'),
+          FC('오해 02', '외울 일이다?', '외우기보다 비유로 이해하면 오래 남는다.', '바로잡기'),
+          FC('오해 03', '나와 먼 일?', tp + '는 생활 가까이에 있다.', '바로잡기')
+        ] };
+      },
+      function (r) {
+        return { type: 'cards', role: 'more', cols: 3, eyebrow: 'ELI10 · MORE', title: fcut('더 알아보기 · ' + tp, 30), cards: [
+          FC('NEXT 01', '한 걸음 더', tp + '의 더 자세한 내용을 함께 찾아본다.', '더 알아보기'),
+          FC('NEXT 02', '궁금한 점', '오늘 나온 궁금한 점을 하나 적어 둔다.', '더 알아보기'),
+          FC('NEXT 03', '내일 할 일', '내일 다시 한 번 내 말로 설명해 본다.', '더 알아보기')
+        ] };
+      }
+    ];
+    return fPad(slides, N, extras);
+  }
+
+  /* ---------------------------------------------------- ④ 투자자용 피치덱 */
+  function pitchDeck(spec, research, ctx, N) {
+    var idea = fcut(spec.topic || '아이디어', 24);
+    var slides = [];
+    slides.push(fCover(spec, 'cover', 'PITCH · COVER', 'IR PITCH', '한 줄 정의: ' + idea + '로 고객의 문제를 푼다.'));
+    function cards(role, eyebrow, title, items) {
+      return { type: 'cards', role: role, cols: 3, eyebrow: fcut(eyebrow, 50), title: fcut(title, 30), cards: items.map(function (it) { return FC(it[0], it[1], it[2], it[3]); }) };
+    }
+    slides.push(cards('problem', 'PITCH · PROBLEM', '문제 · ' + idea, [
+      ['PROBLEM 01', '고객의 불편', fcut('누가 어떤 순간에 불편을 겪는지 ' + idea + ' 기준으로 적는다.', 52), '고객 인터뷰 필요'],
+      ['PROBLEM 02', '지금의 대안', '기존 방법이 왜 충분하지 않은지 한 줄로 말한다.', '검증 필요'],
+      ['PROBLEM 03', '남는 비용', '방치하면 커지는 시간과 비용을 숫자로 적는다.', '추정치 입력 필요']
+    ]));
+    slides.push(cards('solution', 'PITCH · SOLUTION', '해결책 · ' + idea, [
+      ['SOLUTION 01', '어떻게 푸나', fcut(idea + '로 한 번에 해결하는 방법을 한 문장으로 적는다.', 52), '핵심 해법'],
+      ['SOLUTION 02', '달라지는 점', '고객이 쓰기 전과 후에 달라지는 점을 적는다.', '가치 제안'],
+      ['SOLUTION 03', '첫 고객', '가장 먼저 쓸 고객 한 집단을 좁혀 적는다.', '초기 타깃']
+    ]));
+    slides.push({ type: 'table', role: 'market', eyebrow: 'PITCH · MARKET', title: fcut('시장 규모 · ' + idea, 30),
+      table: { headers: ['구분', '정의', '규모 입력', '근거'], weights: [0.8, 1.5, 1.2, 1.3],
+        rows: [['TAM', '전체 시장', '입력 필요', '시장 조사'], ['SAM', '접근 가능 시장', '입력 필요', '채널·지역'], ['SOM', '초기 목표 점유', '입력 필요', '3년 목표']],
+        note: '확인된 시장 수치가 없어 추정 입력 슬롯으로 둔다' },
+      insights: [FBL('TAM·SAM·SOM 수치는 추정 입력 슬롯'), FBL(fcut(idea + ' 시장 규모는 출처와 함께 입력', 34))], insightTitle: '시장 규모 해석' });
+    slides.push(cards('product', 'PITCH · PRODUCT', '제품 · ' + idea, [
+      ['PRODUCT 01', '핵심 기능', fcut(idea + '를 가장 단순하게 보여주는 기능부터 적는다.', 52), '제품 정의'],
+      ['PRODUCT 02', '사용자 경험', '고객이 처음 쓰는 순간의 흐름을 세 단계로 적는다.', '사용 흐름'],
+      ['PRODUCT 03', '차별 포인트', '다른 서비스와 비교해 더 나은 점을 한 줄로 적는다.', '차별화']
+    ]));
+    slides.push(cards('model', 'PITCH · BUSINESS MODEL', '수익 모델 · ' + idea, [
+      ['MODEL 01', '구독 수익', '월 구독료와 결제 방식을 정한다. 가격은 검증 후 확정.', '가격 입력 필요'],
+      ['MODEL 02', '부가 수익', '데이터와 제휴 등 추가 수익원을 적는다.', '수익원'],
+      ['MODEL 03', '단위 경제', 'LTV와 CAC, 회수 기간을 적는다.', '가정 입력 필요']
+    ]));
+    slides.push(cards('moat', 'PITCH · MOAT', '경쟁 우위 · ' + idea, [
+      ['MOAT 01', '데이터·네트워크', fcut(idea + '를 쓰는 고객이 늘수록 쌓이는 자산을 적는다.', 52), '경쟁 우위'],
+      ['MOAT 02', '전환 비용', '고객이 다른 곳으로 옮기기 어려운 이유를 적는다.', '경쟁 우위'],
+      ['MOAT 03', '규제·제휴', '허가와 제휴로 만든 진입 장벽을 적는다.', '경쟁 우위']
+    ]));
+    slides.push({ type: 'table', role: 'financials', eyebrow: 'PITCH · FINANCIALS', title: fcut('재무 예측 · ' + idea, 30),
+      table: { headers: ['항목', '1년 차', '2년 차', '3년 차', '구분'], weights: [1.2, 1, 1, 1, 0.8],
+        rows: [['매출', '입력 필요', '입력 필요', '입력 필요', '가정'], ['고객 수', '입력 필요', '입력 필요', '입력 필요', '가정'], ['영업이익', '입력 필요', '입력 필요', '입력 필요', '가정'], ['현금 소진', '입력 필요', '입력 필요', '입력 필요', '가정']],
+        note: '실측과 가정을 구분하고 가정 근거를 각주로 단다' },
+      insights: [FBL('실측 수치는 실적 확정 후 교체'), FBL('보수·기본·공격 3안으로 제시')], insightTitle: '재무 가정' });
+    slides.push(cards('team', 'PITCH · TEAM', '팀 소개 · ' + idea, [
+      ['TEAM 01', '대표·창업자', '이름과 경력, 담당 역할을 한 줄씩 적는다.', '팀 정보 입력 필요'],
+      ['TEAM 02', '핵심 기술', '기술 책임자의 경력과 역할을 적는다.', '팀 정보 입력 필요'],
+      ['TEAM 03', '운영·성장', '운영과 성장을 맡을 사람과 역할을 적는다.', '팀 정보 입력 필요']
+    ]));
+    slides.push({ type: 'timeline', role: 'script', eyebrow: 'PITCH · FINAL SCRIPT', title: fcut('최종 발표 대본 · ' + idea, 30), timeline: [
+      { when: '0:00 문제', title: '문제 제기', body: fcut('"' + idea + '"가 필요한 장면을 한 줄로 말한다.', 42) },
+      { when: '0:45 해결', title: '해결책 제시', body: '어떻게 푸는지 한 문장으로 말한다.' },
+      { when: '1:30 시장', title: '시장과 수익', body: 'TAM에서 SOM까지 좁히고 수익 모델을 밝힌다.' },
+      { when: '2:30 요청', title: '요청과 마무리', body: '필요한 투자금과 18개월 목표를 말한다.' }
+    ] });
+    var closing = fClosing(spec, 'closing', 'PITCH · ASK', '투자 요청 · ' + idea, '필요 자금과 18개월 마일스톤을 한 장으로 요약한다.', [
+      ['요청 금액', '필요한 투자금과 사용 기간을 적는다.'],
+      ['자금 사용처', '제품과 팀, 마케팅 비중을 나눠 적는다.'],
+      ['마일스톤', '18개월 안에 달성할 목표를 하나 적는다.']
+    ]);
+    slides.push(closing);
+    var extras = [
+      function (r) {
+        return { type: 'cards', role: 'competition', cols: 3, eyebrow: 'PITCH · COMPETITION', title: fcut('경쟁 환경 · ' + idea, 30), cards: [
+          FC('COMPETE 01', '직접 경쟁', '같은 문제를 푸는 경쟁 서비스를 적는다.', '조사 필요'),
+          FC('COMPETE 02', '간접 대안', '고객이 지금 대신 쓰는 방법을 적는다.', '조사 필요'),
+          FC('COMPETE 03', '우리 위치', fcut(idea + '만의 자리를 한 문장으로 적는다.', 52), '포지셔닝')
+        ] };
+      },
+      function (r) {
+        return { type: 'cards', role: 'risk', cols: 3, eyebrow: 'PITCH · RISK', title: fcut('핵심 리스크 · ' + idea, 30), cards: [
+          FC('RISK 01', '시장 리스크', '고객 수요가 예상보다 작을 때의 대응을 적는다.', '대응안'),
+          FC('RISK 02', '실행 리스크', '기술과 운영에서 막힐 지점을 적는다.', '대응안'),
+          FC('RISK 03', '규제 리스크', '허가와 규제 변화를 어떻게 관리할지 적는다.', '대응안')
+        ] };
+      }
+    ];
+    return fPad(slides, N, extras);
+  }
+
+  /* ---------------------------------------------------- ⑤ 기업용·이사회 보고 */
+  function corporateDeck(spec, research, ctx, N) {
+    var tp = fcut(spec.topic || '주제', 22);
+    var slides = [];
+    slides.push(fCover(spec, 'cover', 'CORPORATE · BOARD REPORT', '이사회 보고', '이사회 보고용 공식 검토 자료 · ' + tp));
+    var summary = fKpiSlide(spec, ctx, 'EXECUTIVE SUMMARY', '경영진 요약 · ' + tp, 'summary');
+    if (!summary) {
+      summary = { type: 'cards', role: 'summary', cols: 3, eyebrow: 'EXECUTIVE SUMMARY', title: fcut('경영진 요약 · ' + tp, 30), needsInput: true, cards: [
+        FC('SUMMARY 01', '핵심 결론', tp + ' 관련 핵심 결론을 숫자와 함께 적는다.', '결론 입력 필요'),
+        FC('SUMMARY 02', '우선순위', '의사결정이 필요한 항목을 세 가지로 묶는다.', '우선순위'),
+        FC('SUMMARY 03', '요청 사항', '이사회 승인과 지원이 필요한 사항을 적는다.', '요청 사항')
+      ] };
+    }
+    slides.push(summary);
+    var ex = fExcerpts(ctx, spec, 6, 46);
+    slides.push({ type: 'cards', role: 'trend', cols: 3, eyebrow: 'MARKET TREND', title: fcut('트렌드·시장 환경 · ' + tp, 30), cards: [
+      FC('TREND 01', '시장 흐름', ex[0] || (tp + ' 시장의 주요 흐름을 한 줄로 적는다.'), ex[0] ? '공개 자료 발췌' : '시장 자료 확인'),
+      FC('TREND 02', '고객 변화', ex[1] || '고객의 요구와 구매 방식 변화를 적는다.', '시장 자료 확인'),
+      FC('TREND 03', '기술·규제', ex[2] || '기술과 규제 변화가 만드는 영향을 적는다.', '시장 자료 확인')
+    ] });
+    var data = fChartSlide(ctx, 'DATA ANALYSIS', '데이터 분석 · ' + tp, 'data');
+    if (!data && ctx.kpis.length >= 2) {
+      data = fKpiSlide(spec, ctx, 'DATA ANALYSIS', '데이터 분석 · ' + tp, 'data');
+    }
+    if (!data) {
+      data = { type: 'cards', role: 'data', cols: 3, eyebrow: 'DATA ANALYSIS', title: fcut('데이터 분석 · ' + tp, 30), needsInput: true, cards: [
+        FC('DATA', '차트 데이터 없음', tp + '의 공개 수치가 부족해 차트 데이터 확인 필요', '데이터 확인 필요'),
+        FC('DATA', '담을 지표', '매출과 성장률, 점유율을 정해 비교한다.', '지표 선정'),
+        FC('DATA', '출처 표기', '기준 연도와 출처를 차트 옆에 적는다.', '출처 표기')
+      ] };
+    }
+    slides.push(data);
+    var tblRows, tblNeeds = false;
+    if (ctx.kpis.length >= 2) {
+      tblRows = ctx.kpis.slice(0, 4).map(function (k, i) {
+        return [pad2(i + 1), fcut(k.label, 14), fcut(String(k.value) + (k.unit ? ' ' + k.unit : ''), 14), fcut(k.note || '공개 자료', 16)];
+      });
+    } else {
+      tblNeeds = true;
+      tblRows = [['01', '매출', '입력 필요', '재무 공시'], ['02', '영업이익', '입력 필요', '재무 공시'], ['03', '성장률', '입력 필요', '시장 자료'], ['04', '점유율', '입력 필요', '시장 자료']];
+    }
+    slides.push({ type: 'table', role: 'kpi_table', eyebrow: 'KPI TABLE', title: fcut('비교·지표 표 · ' + tp, 30), needsInput: tblNeeds,
+      table: { headers: ['번호', '지표', '수치', '출처'], rows: tblRows, weights: [0.6, 1.5, 1.2, 1.4], note: tblNeeds ? '확인된 수치가 없어 입력 슬롯으로 둔다' : '공개 자료와 첨부 집계 기준' },
+      insights: [FBL(tblNeeds ? '지표 수치는 담당 부서 확인 필요' : '지표마다 기준 연도와 출처를 맞춘다'), FBL('비교 대상과 단위를 표에 명시')], insightTitle: '지표 해석' });
+    slides.push({ type: 'cards', role: 'swot', cols: 2, eyebrow: 'SWOT MATRIX', title: 'SWOT 분석 · 2×2 매트릭스', cards: [
+      FC('S 강점', '강점 (Strength)', tp + '의 보유 자원과 잘하는 일을 적는다.', '내부 자료 확인'),
+      FC('W 약점', '약점 (Weakness)', '구조적 한계와 개선할 점을 적는다.', '내부 자료 확인'),
+      FC('O 기회', '기회 (Opportunity)', '시장 변화와 고객 요구에서 기회를 찾는다.', '시장 자료 확인'),
+      FC('T 위협', '위협 (Threat)', '경쟁과 규제, 대체재가 만드는 부담을 적는다.', '시장 자료 확인')
+    ], needsInput: true, source: fcut('주제: ' + spec.topic + ' · 내부 진단과 시장 자료로 각 칸을 채운다', 86) });
+    slides.push({ type: 'cards', role: 'risk', cols: 3, eyebrow: 'OUTLOOK & RISK', title: fcut('전망·핵심 리스크 · ' + tp, 30), cards: [
+      FC('OUTLOOK', '전망', tp + '의 중기 전망과 기회 요인을 적는다.', '전망'),
+      FC('RISK', '핵심 리스크', '실적을 흔들 수 있는 위험을 먼저 적는다.', '리스크'),
+      FC('SURVIVAL', '지속가능성·존망', tp + '의 지속가능성과 존망 리스크를 점검한다.', '존망 리스크')
+    ] });
+    slides.push({ type: 'timeline', role: 'roadmap', eyebrow: 'ROADMAP', title: fcut('전략 제안·실행 로드맵 · ' + tp, 30), timeline: [
+      { when: '1분기', title: '진단·기준선', body: fcut(tp + ' 지표 기준선을 확정하고 담당을 정한다.', 42) },
+      { when: '2분기', title: '핵심 과제 실행', body: '우선순위 1~2 과제를 실행하고 예산을 배정한다.' },
+      { when: '3분기', title: '성과 검증', body: '목표 대비 실적을 점검하고 과제를 조정한다.' },
+      { when: '4분기', title: '확장·재점검', body: '성과가 확인된 과제를 확장하고 내년 계획을 세운다.' }
+    ] });
+    var closing = fClosing(spec, 'closing', 'BOARD · DECISION', '이사회 결정 요청 · ' + tp, '오늘 논의할 결정 사항과 후속 점검 일정을 한 장에 모은다.', [
+      ['승인 요청', '이번 안건의 승인 범위와 조건을 적는다.'],
+      ['담당·예산', '과제별 담당 임원과 예산을 정한다.'],
+      ['점검 일정', '분기별 점검 회의 일정을 확정한다.']
+    ]);
+    slides.push(closing);
+    var extras = [
+      function (r) {
+        return { type: 'cards', role: 'budget', cols: 3, eyebrow: 'CORPORATE · BUDGET', title: fcut('실행 예산·인력 · ' + tp, 30), needsInput: true, cards: [
+          FC('BUDGET', '소요 예산', '과제별 예산을 항목으로 나눠 적는다.', '예산 입력 필요'),
+          FC('PEOPLE', '필요 인력', '담당 조직과 인원을 적는다.', '인력 입력 필요'),
+          FC('CHECK', '점검 지표', '예산 집행률과 성과 지표를 함께 본다.', '점검 지표')
+        ] };
+      },
+      function (r) {
+        return { type: 'cards', role: 'scenario', cols: 3, eyebrow: 'CORPORATE · SCENARIO', title: fcut('시나리오 분석 · ' + tp, 30), cards: [
+          FC('BASE', '기본 시나리오', tp + '가 지금 흐름대로 움직일 때를 본다.', '시나리오'),
+          FC('UPSIDE', '상향 시나리오', '성장이 빨라질 때의 기회와 준비를 적는다.', '시나리오'),
+          FC('DOWNSIDE', '하향 시나리오', '둔화될 때 지킬 최소 기준을 적는다.', '시나리오')
+        ] };
+      }
+    ];
+    return fPad(slides, N, extras);
+  }
+
+  /* ---------------------------------------------------- ⑥ 스토리텔링 */
+  function storytellingDeck(spec, research, ctx, N) {
+    var tp = fcut(spec.topic || '주제', 24);
+    var slides = [];
+    slides.push(fCover(spec, 'hook', 'STORY · HOOK', '스토리텔링', '그날, ' + tp + ' 앞에서 사람들은 잠시 멈춰 섰다.'));
+    slides.push({ type: 'cards', role: 'conflict', cols: 3, eyebrow: 'STORY · CONFLICT', title: fcut('갈등 · ' + tp, 30), cards: [
+      FC('CONFLICT 01', '겉으로 보이는 문제', tp + '를 둘러싸고 드러난 갈등을 적는다.', '갈등'),
+      FC('CONFLICT 02', '진짜 원인', '사람들이 쉽게 지나치는 진짜 원인을 찾는다.', '갈등'),
+      FC('CONFLICT 03', '커지는 부담', '시간이 지나며 커지는 부담을 보여준다.', '갈등')
+    ] });
+    slides.push({ type: 'timeline', role: 'journey', eyebrow: 'STORY · JOURNEY', title: fcut('여정 · ' + tp, 30), timeline: [
+      { when: '발단', title: '낯선 시작', body: fcut(tp + '를 처음 마주한 순간을 적는다.', 42) },
+      { when: '위기', title: '벽에 부딪히다', body: '생각대로 되지 않던 고비를 적는다.' },
+      { when: '전환', title: '관점이 바뀌다', body: '한 가지 계기로 생각이 바뀐 순간을 적는다.' },
+      { when: '해결', title: '새로운 장', body: '작은 변화가 이어진 결과를 적는다.' }
+    ] });
+    slides.push({ type: 'cards', role: 'insight', cols: 3, eyebrow: 'STORY · INSIGHT', title: fcut('인사이트 · ' + tp, 30), cards: [
+      FC('INSIGHT 01', '깨달음', tp + '에 대해 새롭게 알게 된 점을 적는다.', '인사이트'),
+      FC('INSIGHT 02', '숨은 진실', '사람들이 놓쳤던 진실을 한 줄로 적는다.', '인사이트'),
+      FC('INSIGHT 03', '새 관점', '다시 볼 수 있는 관점을 제안한다.', '인사이트')
+    ] });
+    slides.push({ type: 'cards', role: 'transformation', cols: 3, eyebrow: 'STORY · TRANSFORMATION', title: fcut('변화 · ' + tp, 30), cards: [
+      FC('BEFORE', '변화 전', tp + ' 이전의 모습을 짧게 적는다.', '변화'),
+      FC('AFTER', '변화 후', '무엇이 달라졌는지 구체적으로 적는다.', '변화'),
+      FC('NEXT', '남은 과제', '다음 이야기로 이어질 숙제를 적는다.', '변화')
+    ] });
+    var closing = fClosing(spec, 'cta', 'STORY · CTA', '변화의 시작 · ' + tp, neun(tp) + '의 이야기는 오늘부터 다음 장으로 이어진다.', [
+      ['첫 장면 정하기', tp + '와의 첫 장면을 오늘 적어 본다.'],
+      ['한 사람에게 말하기', '오늘의 이야기를 가까운 사람에게 들려준다.'],
+      ['다음 장 시작하기', '작은 행동 하나로 다음 장을 열어 본다.']
+    ]);
+    slides.push(closing);
+    var extras = [
+      function (r) {
+        var ex = fExcerpts(ctx, spec, 3, 46);
+        return { type: 'cards', role: 'evidence', cols: 3, eyebrow: 'STORY · EVIDENCE', title: fcut('이야기를 받치는 근거 · ' + tp, 30), needsInput: !ex.length, cards: [
+          FC('EVIDENCE 01', '사실 하나', ex[0] || (tp + ' 관련 확인된 사실을 한 줄로 적는다.'), ex[0] ? '공개 자료 발췌' : '근거 입력 필요'),
+          FC('EVIDENCE 02', '숫자 하나', ex[1] || '이야기를 뒷받침할 숫자를 하나 고른다.', ex[1] ? '공개 자료 발췌' : '근거 입력 필요'),
+          FC('EVIDENCE 03', '목소리 하나', ex[2] || '현장의 목소리나 사례를 한 줄로 적는다.', ex[2] ? '공개 자료 발췌' : '근거 입력 필요')
+        ] };
+      },
+      function (r) {
+        return { type: 'cards', role: 'scene', cols: 3, eyebrow: 'STORY · SCENE', title: fcut('장면 묘사 · ' + tp, 30), cards: [
+          FC('SCENE 01', '눈앞의 장면', '청중이 그림을 그릴 수 있게 시간과 장소를 적는다.', '장면 묘사'),
+          FC('SCENE 02', '인물의 감정', '그 장면에서 느낀 감정을 한 단어로 적는다.', '장면 묘사'),
+          FC('SCENE 03', '변화의 순간', '감정이 바뀌는 순간을 한 문장으로 적는다.', '장면 묘사')
+        ] };
+      },
+      function (r) {
+        return { type: 'cards', role: 'question', cols: 3, eyebrow: 'STORY · QUESTION', title: fcut('청중에게 던지는 질문 · ' + tp, 30), cards: [
+          FC('ASK 01', '기억나는 장면', tp + ' 이야기에서 가장 먼저 떠오른 장면은 무엇인가?', '청중 질문'),
+          FC('ASK 02', '나의 경험', '비슷한 경험을 겪었던 순간을 떠올려 본다.', '청중 질문'),
+          FC('ASK 03', '다음 행동', '이야기를 듣고 무엇을 해 보고 싶은가?', '청중 질문')
+        ] };
+      }
+    ];
+    return fPad(slides, N, extras);
+  }
+
+  function formatDeck(spec, research, log) {
+    var fmt = spec.format;
+    if (!fmt) return null;
+    var ctx = formatCtx(spec, research);
+    var minN = { ted: 8, deep_research: 8, eli10: 8, pitch: 11, corporate: 9, storytelling: 6 }[fmt.id] || 8;
+    var N = Math.max(minN, spec.requestedCount ? spec.slideCount : Math.max(spec.slideCount, minN));
+    if (spec.requestedCount && spec.requestedCount < minN) {
+      if (log) log(fmt.label + ' 필수 구성을 채우려고 요청 ' + spec.requestedCount + '장에서 ' + minN + '장으로 늘렸습니다', 'warn');
+    }
+    N = Math.min(MAX_SLIDES, N);
+    spec.slideCount = N;
+    var slides;
+    if (fmt.id === 'ted') slides = tedDeck(spec, research, ctx, N);
+    else if (fmt.id === 'deep_research') slides = deepResearchDeck(spec, research, ctx, N);
+    else if (fmt.id === 'eli10') slides = eli10Deck(spec, research, ctx, N);
+    else if (fmt.id === 'pitch') slides = pitchDeck(spec, research, ctx, N);
+    else if (fmt.id === 'corporate') slides = corporateDeck(spec, research, ctx, N);
+    else slides = storytellingDeck(spec, research, ctx, N);
+    /* 모든 슬라이드에 실제 주제 텍스트가 한 번은 드러나게 한다 */
+    slides.forEach(function (sl) {
+      if (spec.topic && SD.slideText(sl).indexOf(spec.topic) < 0) {
+        if (sl.type === 'cover' || sl.type === 'closing') sl.subtitle = fcut((sl.subtitle ? sl.subtitle + ' · ' : '') + spec.topic, 86);
+        else sl.source = fcut('주제: ' + spec.topic + (sl.source ? ' · ' + sl.source : ''), 88);
+      }
+    });
+    if (log) log('발표 포맷 적용 — ' + fmt.label + ' (' + fmt.sub + ') · ' + slides.length + '장 · 필수 ' + minN + '구성 반영');
+    return slides;
+  }
+
+  /* ================================================== 발표자 노트 · 전달 지침 */
+  function slideKeyLine(sl) {
+    if (sl.type === 'cards' && sl.cards && sl.cards[0]) return sl.cards[0].title + ', ' + sl.cards[0].body;
+    if (sl.type === 'kpi' && sl.kpis && sl.kpis[0]) return sl.kpis[0].label + ' ' + sl.kpis[0].value + (sl.kpis[0].unit ? ' ' + sl.kpis[0].unit : '');
+    if (sl.type === 'table') return (sl.insights && sl.insights[0]) || (sl.table && sl.table.note) || ((sl.table && sl.table.rows && sl.table.rows[0]) || []).join(', ');
+    if (sl.type === 'timeline' && sl.timeline && sl.timeline[0]) return sl.timeline[0].title + ', ' + sl.timeline[0].body;
+    if (sl.type === 'chart') return (sl.insights && sl.insights[0]) || (sl.chart && sl.chart.title) || sl.title;
+    if (sl.type === 'closing' && sl.actions && sl.actions[0]) return sl.actions[0].title + ', ' + sl.actions[0].body;
+    return sl.subtitle || sl.title || '';
+  }
+  var FMT_TONE = {
+    ted: '차분하고 진심 어린 강연 톤. 문장 끝을 천천히 내린다.',
+    deep_research: '객관적이고 단정한 연구 발표 톤. 숫자와 출처를 또박또박 읽는다.',
+    eli10: '밝고 친근한 설명 톤. 어려운 말은 쉬운 말로 바꿔 말한다.',
+    pitch: '자신감 있는 투자 유치 톤. 짧게 끊고 핵심 숫자를 강조한다.',
+    corporate: '격식 있는 보고 톤. 결론부터 말하고 근거를 붙인다.',
+    storytelling: '감성적이고 몰입감 있는 이야기 톤. 장면을 그리듯 말한다.'
+  };
+  var FMT_TOTAL_SEC = { ted: 720, deep_research: 900, eli10: 420, pitch: 300, corporate: 900, storytelling: 480 };
+  function composeNotes(sl, spec, fmtId, idx, total) {
+    var tp = spec.topic || spec.title || '';
+    var key = slideKeyLine(sl);
+    var notes = '';
+    if (fmtId === 'ted') {
+      if (idx === 0) notes = '여러분, 안녕하세요. 오늘 강연의 주제는 ' + tp + '입니다. ' + (sl.subtitle || '') + ' 이 질문 하나를 붙잡고 다음 장면으로 넘어가겠습니다.';
+      else if (sl.type === 'closing') notes = '오늘 ' + tp + '에 대해 제가 드리고 싶은 말은 하나입니다. ' + key + '. 작은 실천 하나를 지금 정해 보시길 바랍니다. 감사합니다.';
+      else notes = '이번 장면은 ' + sl.title + '입니다. ' + key + '. ' + tp + '를 이 관점에서 다시 보면 무엇이 달라질까요? 잠깐 호흡을 고르고 다음으로 넘어가겠습니다.';
+    } else if (fmtId === 'deep_research') {
+      if (idx === 0) notes = '오늘 발표는 ' + tp + '를 실제 통계와 사례, 검증 가능한 문헌으로 살펴보겠습니다. 출처를 함께 밝히며 근거 중심으로 말씀드립니다.';
+      else if (sl.type === 'closing') notes = '이상으로 ' + tp + ' 심층 리서치를 마칩니다. ' + key + '. 확인된 근거를 바탕으로 다음 단계를 정하시길 바랍니다.';
+      else notes = '다음은 ' + sl.title + '입니다. ' + key + '. ' + tp + '에 대해 확인된 자료만 사용했고, 출처와 기준 연도를 함께 표기했습니다.';
+    } else if (fmtId === 'eli10') {
+      if (idx === 0) notes = '자, 오늘은 ' + tp + '에 대해 아주 쉽게 이야기해 볼게요. 어렵게 생각하지 말고 10살 친구에게 설명하듯 시작해 봅시다.';
+      else if (sl.type === 'closing') notes = '오늘 ' + tp + '에 대해 배운 것을 한 문장으로 말해 볼까요? ' + key + '. 이제 여러분도 설명할 수 있어요.';
+      else notes = '이번에는 ' + sl.title + '를 같이 풀어 볼게요. ' + key + '. ' + tp + '도 이렇게 보면 어렵지 않아요.';
+    } else if (fmtId === 'pitch') {
+      if (idx === 0) notes = '투자자 여러분, 안녕하세요. 오늘 소개할 비즈니스는 ' + tp + '입니다. ' + (sl.subtitle || '') + ' 짧고 선명하게 말씀드리겠습니다.';
+      else if (sl.type === 'closing') notes = '이상으로 ' + tp + ' 피치를 마칩니다. ' + key + '. 함께 만들어 갈 기회를 요청드립니다. 감사합니다.';
+      else notes = '다음은 ' + sl.title + '입니다. ' + key + '. ' + tp + '가 왜 지금 투자받아야 하는지에 집중해 말씀드립니다.';
+    } else if (fmtId === 'corporate') {
+      if (idx === 0) notes = '이사회 보고를 시작하겠습니다. 오늘 안건은 ' + tp + '입니다. 보고는 결론과 근거, 요청 사항 순으로 말씀드리겠습니다.';
+      else if (sl.type === 'closing') notes = '이상으로 ' + tp + ' 보고를 마칩니다. ' + key + '. 오늘 결정해 주실 사항을 정리해 말씀드렸습니다.';
+      else notes = '다음은 ' + sl.title + ' 보고입니다. ' + key + '. ' + tp + ' 기준으로 확인된 데이터와 출처를 중심으로 말씀드립니다.';
+    } else if (fmtId === 'storytelling') {
+      if (idx === 0) notes = '이야기를 하나 시작하겠습니다. 주제는 ' + tp + '입니다. ' + (sl.subtitle || '') + ' 잠시 이 장면 속으로 들어와 보시죠.';
+      else if (sl.type === 'closing') notes = '이야기의 끝에서 우리는 ' + tp + '를 다시 보게 됩니다. ' + key + '. 이제 여러분의 다음 장을 시작해 보시길 바랍니다.';
+      else notes = '이야기가 ' + sl.title + '로 이어집니다. ' + key + '. ' + tp + '를 향한 감정의 흐름을 따라와 주세요.';
+    } else {
+      if (idx === 0) notes = '안녕하세요. 오늘 발표는 ' + tp + '에 대해 말씀드리겠습니다.';
+      else if (sl.type === 'closing') notes = '마지막으로 ' + sl.title + '입니다. ' + key + '. 이상으로 ' + tp + ' 발표를 마칩니다.';
+      else notes = '이번 장은 ' + sl.title + '입니다. ' + key + '. 이어서 다음 내용으로 넘어가겠습니다.';
+    }
+    notes = fnote(notes);
+    if (tp && notes.indexOf(tp) < 0) notes += ' 오늘 주제는 ' + tp + '입니다.';
+    return notes;
+  }
+  function composeCoach(sl, spec, fmtId, idx, total, nextTitle) {
+    var totalSec = fmtId && FMT_TOTAL_SEC[fmtId] ? FMT_TOTAL_SEC[fmtId] : Math.max(180, total * 40);
+    var sec = Math.max(15, Math.round(totalSec / total / 5) * 5);
+    var key = slideKeyLine(sl);
+    var tone = (fmtId && FMT_TONE[fmtId]) || '차분하고 단정한 보고 톤. 핵심 문장을 또박또박 전한다.';
+    var trans = nextTitle ? ' 다음은 "' + fcut(nextTitle, 24) + '"입니다.' : ' 발표를 마칩니다.';
+    return fnote('권장 ' + sec + '초 · 강조: ' + fcut(key, 44) + ' · 시선·톤: ' + tone + ' · 전환:' + trans);
+  }
+  function annotateNotes(slides, spec, fmtId) {
+    slides.forEach(function (sl, i) {
+      var next = slides[i + 1] ? slides[i + 1].title : '';
+      if (!trim(sl.notes)) sl.notes = composeNotes(sl, spec, fmtId, i, slides.length);
+      else sl.notes = fnote(sl.notes);
+      if (!trim(sl.coaching)) sl.coaching = composeCoach(sl, spec, fmtId, i, slides.length, next);
+      else sl.coaching = fnote(sl.coaching);
+    });
+    return slides;
+  }
+  var FORMAT_REQ = {
+    ted: [
+      { role: 'opening', label: '강연 오프닝(제목+질문)' }, { role: 'bigidea', label: '핵심 메시지' }, { role: 'example', label: '구체 예시' },
+      { role: 'data', label: '데이터 근거' }, { role: 'metaphor', label: '비유·메타포' }, { role: 'visual', label: '시각자료 제안' }, { role: 'cta', label: 'CTA 마무리' }
+    ],
+    deep_research: [
+      { role: 'conclusion', label: '핵심 결론 요약' }, { role: 'stats', label: '실제 통계' }, { role: 'case', label: '사례 연구' },
+      { role: 'quotes', label: '전문가 인용구' }, { role: 'apply', label: '적용 예시' }, { role: 'sources', label: '출처·참고 문헌' }
+    ],
+    eli10: [
+      { role: 'question', label: '큰 질문·호기심 열기' }, { role: 'explain', label: '쉬운 설명' }, { role: 'metaphor', label: '일상 비유' },
+      { role: 'steps', label: '단계별 논리 4단계' }, { role: 'example', label: '쉬운 예시' }, { role: 'recap', label: '한눈에 정리' }, { role: 'quiz', label: '퀴즈·복습' }
+    ],
+    pitch: [
+      { role: 'cover', label: '표지(아이디어 한 줄 정의)' }, { role: 'problem', label: '문제' }, { role: 'solution', label: '해결책' }, { role: 'market', label: '시장 규모 TAM/SAM/SOM' },
+      { role: 'product', label: '제품' }, { role: 'model', label: '수익 모델' }, { role: 'moat', label: '경쟁 우위' }, { role: 'financials', label: '재무 예측 3개년' },
+      { role: 'team', label: '팀 소개' }, { role: 'script', label: '최종 발표 대본' }
+    ],
+    corporate: [
+      { role: 'summary', label: '경영진 요약' }, { role: 'trend', label: '트렌드·시장 환경' }, { role: 'data', label: '차트·데이터 분석' },
+      { role: 'kpi_table', label: '비교·지표 표' }, { role: 'swot', label: 'SWOT 2×2 매트릭스' }, { role: 'risk', label: '전망·핵심 리스크' }, { role: 'roadmap', label: '전략 제안·실행 로드맵' }
+    ],
+    storytelling: [
+      { role: 'hook', label: '후킹' }, { role: 'conflict', label: '갈등' }, { role: 'journey', label: '여정' }, { role: 'insight', label: '인사이트' },
+      { role: 'transformation', label: '변화' }, { role: 'cta', label: 'CTA' }
+    ]
+  };
+
   function writerAgent(spec, research, emit) {
     var t0 = Date.now();
     emit('agent-start', { agent: 'writer' });
@@ -2879,8 +3697,36 @@
     if (spec.wantsChart) reqs.push('차트 포함');
     if (spec.wantsTable) reqs.push('표 포함');
     if (spec.wantsTimeline) reqs.push('일정·로드맵 포함');
+    if (spec.format) reqs.push('발표 포맷: ' + spec.format.label + ' (' + spec.format.sub + ')');
     log('요구사항 분해 — ' + reqs.length + '개 항목 체크리스트 생성');
     reqs.forEach(function (r) { log('  · ' + r); });
+
+    /* 6대 발표 포맷 — 전용 구조 빌더 + 슬라이드별 발표자 노트·전달 지침 */
+    if (spec.format) {
+      var fSlides = formatDeck(spec, research, log);
+      if (spec.mustInclude && spec.mustInclude.length) weaveMustInclude(fSlides, spec, research);
+      annotateNotes(fSlides, spec, spec.format.id);
+      var fCover = fSlides[0];
+      var fDeck = {
+        title: spec.title, subtitle: fCover.subtitle, topic: spec.topic, purpose: spec.purpose, audience: spec.audience,
+        tone: spec.tone, year: spec.year || String(today().y), date: today().dot, author: spec.author || '',
+        branding: spec.branding !== false, footer: clipText(spec.title, 38) + ' · ' + today().y + '.' + pad2(today().m),
+        themeId: spec.themeId || 'burgundy', slides: fSlides, sources: research.sources, spec: spec, format: spec.format, createdAt: Date.now()
+      };
+      polishDeck(fDeck, spec);
+      fSlides.forEach(function (sl) {
+        if (!sl.notes) sl.notes = composeNotes(sl, spec, spec.format.id, 0, fSlides.length);
+        if (!sl.coaching) sl.coaching = composeCoach(sl, spec, spec.format.id, 0, fSlides.length, '');
+      });
+      var csF = copyAudit(fSlides);
+      log('슬라이드 개요 완성 — ' + spec.format.label + ' ' + fSlides.length + '장 · 발표자 노트 ' + fSlides.length + '장');
+      fSlides.forEach(function (sl, i) { log('  ' + pad2(i + 1) + ' [' + layoutLabelOf(sl) + '] ' + cut(sl.title, 42)); });
+      log('문체 점검 — AI 상투어 ' + countCliché(fSlides).length + '건 · 발표자 노트·지침 ' + fSlides.length + '/' + fSlides.length + '장', 'ok');
+      log('발표 간결성 점검 — 평균 불릿 ' + csF.avgBullet + '자 · 잘림 ' + csF.trunc + '건 · URL 인코딩 ' + csF.encoded + '건 · AI 어투 ' + csF.ai + '건', csF.ok ? 'ok' : 'warn');
+      var msF = Date.now() - t0;
+      emit('agent-done', { agent: 'writer', ms: msF, summary: fSlides.length + '장 ' + spec.format.label + ' 구성 · 발표자 노트 ' + fSlides.length + '장 · 발표 간결성 점검 ' + (csF.ok ? '통과' : '확인') });
+      return fDeck;
+    }
 
     var N = spec.slideCount;
     var cover = mkCover(spec, research);
@@ -2932,6 +3778,7 @@
 
     var slides = [cover].concat(content).concat([closing]);
     weaveMustInclude(slides, spec, research);
+    annotateNotes(slides, spec, null);
 
     var deck = {
       title: spec.title,
@@ -3095,8 +3942,23 @@
     [['wantsChart', 'chart', '차트'], ['wantsTable', 'table', '표'], ['wantsTimeline', 'timeline', '일정·로드맵']].forEach(function (w) {
       if (!spec[w[0]]) return;
       var has = slides.some(function (x) { return x.type === w[1]; });
-      add('form-' + w[1], '요청 형식 — ' + w[2], has ? 'pass' : 'missing', has ? w[2] + ' 슬라이드 있음' : '넣을 자료가 없어 만들지 못했다');
+      add('form-' + w[1], '요청 형식 — ' + w[2], has ? 'pass' : (spec.format ? 'note' : 'missing'),
+        has ? w[2] + ' 슬라이드 있음' : (spec.format ? '넣을 자료가 없어 다른 레이아웃으로 대신했다' : '넣을 자료가 없어 만들지 못했다'));
     });
+    /* 2-2-1) 6대 발표 포맷 필수 구성 + 주제 반영 + 발표자 노트 */
+    if (spec.format) {
+      var reqList = FORMAT_REQ[spec.format.id] || [];
+      var missReq = reqList.filter(function (r) { return !slides.some(function (sl) { return sl.role === r.role; }); });
+      add('format', '발표 포맷 — ' + spec.format.label + ' 필수 구성 ' + (reqList.length - missReq.length) + '/' + reqList.length,
+        missReq.length ? 'missing' : 'pass',
+        missReq.length ? '누락: ' + missReq.map(function (r) { return r.label; }).join(', ') : reqList.map(function (r) { return r.label; }).join(' · '));
+      var topicOk = slides.every(function (sl) { return SD.slideText(sl).indexOf(spec.topic) >= 0; });
+      add('format-topic', '주제 반영 — 모든 슬라이드에 "' + cut(spec.topic, 24) + '"', topicOk ? 'pass' : 'note',
+        topicOk ? slides.length + '장 전체 제목·본문 반영' : '일부 슬라이드에 주제어가 직접 드러나지 않았다');
+    }
+    var noNotes = slides.filter(function (sl) { return !trim(sl.notes) || !trim(sl.coaching); }).length;
+    add('notes', '발표자 노트·전달 지침 ' + (slides.length - noNotes) + '/' + slides.length + '장', noNotes ? 'missing' : 'pass',
+      noNotes ? '노트 없는 슬라이드 ' + noNotes + '장' : '모든 슬라이드에 발표 대본과 시간·강조·톤·전환 지침 포함');
     /* 2-3) 사람이 채워야 할 칸 */
     var blanks = [];
     slides.forEach(function (x, i) { if (x.needsInput || /제공된 자료에 이 내용이 없다|자료가 아직 없다/.test(SD.slideText(x))) blanks.push(i + 1); });
@@ -3220,7 +4082,7 @@
       events.push(evt);
       if (opts.onEvent) { try { opts.onEvent(evt); } catch (e) { /* 화면 콜백 오류는 파이프라인을 멈추지 않는다 */ } }
     }
-    var spec = parseSpec(prompt);
+    var spec = parseSpec(prompt, opts.format || 'auto');
     var wantedTheme = opts.themeId || 'auto';
     if (wantedTheme === 'auto') wantedTheme = spec.themeHint || 'burgundy';
     spec.themeId = wantedTheme || 'burgundy';
@@ -3702,6 +4564,12 @@
   SDS.agents = {
     blankSlide: blankSlide,
     AGENTS: AGENTS,
+    formats: FORMATS,
+    formatInfo: formatInfo,
+    detectFormat: detectFormat,
+    fillFormatPrompt: fillFormatPrompt,
+    hasTopicPlaceholder: hasTopicPlaceholder,
+    formatRequirements: FORMAT_REQ,
     parseSpec: parseSpec,
     run: run,
     verify: qaAgent,

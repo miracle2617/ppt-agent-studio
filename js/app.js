@@ -23,6 +23,7 @@
   var state = {
     themeId: 'burgundy',
     themeIsManual: false,
+    formatId: 'auto',
     files: [],
     attachments: null,
     reading: false,
@@ -164,17 +165,81 @@
     if ($('editor').hidden) document.body.classList.remove('no-scroll');
   }
 
+  /* ------------------------------------------------ 발표 스타일(6대 포맷) */
+  function formatList() { return (AG.formats || []); }
+  function updateFormatChips() {
+    var wrap = $('formatChips');
+    if (!wrap) return;
+    Array.prototype.forEach.call(wrap.children, function (b) {
+      var on = b.getAttribute('data-format') === state.formatId;
+      b.classList.toggle('is-on', on);
+      b.setAttribute('aria-checked', on ? 'true' : 'false');
+    });
+  }
+  function renderFormatChips() {
+    var wrap = $('formatChips');
+    if (!wrap) return;
+    wrap.textContent = '';
+    var auto = el('button', 'format-chip');
+    auto.type = 'button';
+    auto.setAttribute('role', 'radio');
+    auto.setAttribute('data-format', 'auto');
+    auto.appendChild(el('small', '', 'AUTO'));
+    auto.appendChild(el('strong', '', '자동 감지'));
+    auto.appendChild(el('em', '', '프롬프트 키워드로 6가지 스타일 중 선택'));
+    auto.addEventListener('click', function () { setFormat('auto', false); toast('자동 감지 — 프롬프트 속 키워드로 스타일을 고릅니다.'); });
+    wrap.appendChild(auto);
+    formatList().forEach(function (f) {
+      var b = el('button', 'format-chip');
+      b.type = 'button';
+      b.setAttribute('role', 'radio');
+      b.setAttribute('data-format', f.id);
+      b.title = f.desc || f.sub || '';
+      b.appendChild(el('small', '', f.sub || 'STYLE'));
+      b.appendChild(el('strong', '', f.label));
+      b.appendChild(el('em', '', f.desc || ''));
+      b.addEventListener('click', function () { setFormat(f.id, true); });
+      wrap.appendChild(b);
+    });
+    updateFormatChips();
+  }
+  function setFormat(id, fillPrompt) {
+    state.formatId = id || 'auto';
+    updateFormatChips();
+    if (id && id !== 'auto' && fillPrompt !== false) {
+      var topic = $('formatTopic') ? $('formatTopic').value.trim() : '';
+      var text = AG.fillFormatPrompt(id, topic);
+      if (text) $('prompt').value = text;
+      updatePromptHint(true);
+      try {
+        $('prompt').focus();
+        $('prompt').setSelectionRange($('prompt').value.length, $('prompt').value.length);
+      } catch (e) { /* ignore */ }
+    }
+  }
+  function syncFormatFromPrompt() {
+    var det = AG.detectFormat ? AG.detectFormat($('prompt').value) : null;
+    state.formatId = det ? det.id : 'auto';
+    updateFormatChips();
+  }
+
   /* ------------------------------------------------------ 프롬프트 안내 */
   var hintTimer = null;
-  function updatePromptHint() {
+  function updatePromptHint(skipSync) {
     var t = $('prompt').value.trim();
+    if (!skipSync && AG.detectFormat) syncFormatFromPrompt();
     if (!t) {
       $('promptHint').textContent = '주제·장수·비교 대상·필수 포함 항목을 함께 적으면 요청 완수 점검표로 하나씩 대조합니다.';
       return;
     }
+    if (AG.hasTopicPlaceholder && AG.hasTopicPlaceholder(t)) {
+      $('promptHint').textContent = '안내 — [주제] 또는 [아이디어] 자리에 실제 주제를 넣어 주세요. 예: "인공지능 교육"에 대한 전체 PPT를…';
+      return;
+    }
     try {
-      var sp = AG.parseSpec(t);
+      var sp = AG.parseSpec(t, state.formatId);
       var bits = [sp.slideCount + '장', sp.purpose.label];
+      if (sp.format) bits.push('스타일 ' + sp.format.label + ' (' + sp.format.sub + ')');
       if (sp.compare.length >= 2) bits.push(sp.compare.join(' vs '));
       if (sp.outline.length) bits.push('목차 ' + sp.outline.length + '개');
       if (sp.mustInclude.length) bits.push('필수 항목 ' + sp.mustInclude.length + '개');
@@ -343,6 +408,12 @@
     if (state.busy) return null;
     var prompt = $('prompt').value.trim();
     if (!prompt) { toast('만들 PPT 요청을 먼저 적어 주세요.'); $('prompt').focus(); return null; }
+    if (AG.hasTopicPlaceholder && AG.hasTopicPlaceholder(prompt)) {
+      updatePromptHint();
+      toast('[주제] 또는 [아이디어] 자리에 실제 주제를 넣어 주세요. 예: "인공지능 교육"');
+      $('prompt').focus();
+      return null;
+    }
     if (state.reading) { toast('올린 파일을 읽는 중입니다. 잠시만 기다려 주세요.'); return null; }
 
     var prev = state.run;
@@ -377,6 +448,7 @@
     try {
       var res = await AG.run(prompt, state.attachments, {
         useWeb: $('webSearch').checked,
+        format: state.formatId || 'auto',
         apiKey: $('apiKey').value.trim(),
         themeId: state.themeIsManual ? state.themeId : 'auto',
         author: $('author').value.trim(),
@@ -615,6 +687,13 @@
       foot.appendChild(el('span', 'sc-title', slide.title || slide.eyebrow || ''));
       foot.appendChild(el('span', 'sc-layout', LAYOUT_NAMES[lay] || lay));
       card.appendChild(foot);
+      if (slide.notes) {
+        var nb = el('div', 'slide-card-notes');
+        nb.appendChild(el('span', 'scn-label', '발표자 노트 · 발표 지침'));
+        nb.appendChild(el('span', 'scn-text', slide.notes));
+        if (slide.coaching) nb.appendChild(el('span', 'scn-coach', '지침: ' + slide.coaching));
+        card.appendChild(nb);
+      }
       if (slide.edited || (slide.revisions && slide.revisions.length)) {
         var flag = el('span', 'sc-edited', '수정됨');
         card.appendChild(flag);
@@ -797,6 +876,10 @@
     var frame = $('edFrame');
     frame.textContent = '';
     frame.appendChild(SD.renderSlide(slide, deck, i, theme, { onEdit: onInlineEdit }));
+    if ($('edNotesInput')) {
+      $('edNotesInput').textContent = slide.notes || '';
+      $('edCoachingInput').textContent = slide.coaching || '';
+    }
     $('edPrev').disabled = i === 0;
     $('edNext').disabled = i === deck.slides.length - 1;
     var fixed = slide.type === 'cover' || slide.type === 'closing';
@@ -822,6 +905,25 @@
       d.appendChild(body);
       box.appendChild(d);
     });
+  }
+
+  function commitNoteEdit(field) {
+    if (!state.run || state.editing < 0) return;
+    var key = field.getAttribute('data-edit');
+    if (key !== 'notes' && key !== 'coaching') return;
+    var sl = state.run.deck.slides[state.editing];
+    if (!sl) return;
+    var text = String(field.innerText || '').replace(/\u00a0/g, ' ').replace(/\s+/g, ' ').trim();
+    if (!text) {
+      toast('빈칸으로는 저장하지 않습니다. 원래 글로 되돌렸습니다.');
+      field.textContent = sl[key] || '';
+      return;
+    }
+    if ((sl[key] || '') === text) return;
+    pushHistory();
+    AG.setPath(state.run.deck, state.editing, key, text);
+    refreshAfterEdit();
+    toast((key === 'notes' ? '발표자 노트' : '발표 지침') + ' 반영 — 슬라이드 ' + (state.editing + 1));
   }
 
   function reviseCurrent(text) {
@@ -887,6 +989,7 @@
     if (state.busy) { toast('에이전트가 실행 중입니다.'); return; }
     if (state.run && !window.confirm('만든 슬라이드를 지우고 새로 시작할까요?')) return;
     state.run = null; state.editing = -1; state.files = []; state.attachments = null; state.themeIsManual = false; state.themeId = 'burgundy';
+    state.formatId = 'auto'; if ($('formatTopic')) $('formatTopic').value = ''; updateFormatChips();
     state.events = []; state.lastPptx = null; state.undo = []; state.redo = [];
     state.readToken += 1; state.reading = false; fileParts = []; readQueue = Promise.resolve();
     clearDraft(); hideRestore(); updateHistoryButtons();
@@ -994,6 +1097,21 @@
       b.addEventListener('click', function () { $('reviseInput').value = b.getAttribute('data-r') || ''; reviseCurrent($('reviseInput').value); });
     });
     $('regenBtn').addEventListener('click', function () { regenerateCurrent(); });
+    ['edNotesInput', 'edCoachingInput'].forEach(function (id) {
+      var f = $(id);
+      if (!f) return;
+      f.addEventListener('focusout', function () { commitNoteEdit(f); });
+      f.addEventListener('keydown', function (ev) {
+        if (ev.key === 'Escape') {
+          ev.stopPropagation();
+          if (state.run && state.editing >= 0) {
+            var k = f.getAttribute('data-edit');
+            f.textContent = (state.run.deck.slides[state.editing] || {})[k] || '';
+          }
+          f.blur();
+        }
+      });
+    });
     window.addEventListener('resize', function () { fitFrames(); });
     if (window.ResizeObserver) {
       var ro = new ResizeObserver(function () { fitFrames(); });
@@ -1004,6 +1122,7 @@
 
   function init() {
     renderThemeRow();
+    renderFormatChips();
     renderAgentsIdle();
     bind();
     updatePromptHint();
@@ -1017,11 +1136,20 @@
     state: function () {
       return {
         busy: state.busy, themeId: state.themeId, themeIsManual: state.themeIsManual, editing: state.editing,
+        formatId: state.formatId,
         hasDeck: !!(state.run && state.run.deck), files: state.files.length, lastPptx: state.lastPptx,
         slides: state.run ? state.run.deck.slides.length : 0
       };
     },
     setPrompt: function (t) { $('prompt').value = t; updatePromptHint(); },
+    setFormat: function (id) { setFormat(id, true); return state.formatId; },
+    applyFormatExample: function (id, topic) {
+      if ($('formatTopic')) $('formatTopic').value = topic || '';
+      setFormat(id, true);
+      return $('prompt').value;
+    },
+    getFormat: function () { return state.formatId; },
+    formats: function () { return formatList().map(function (f) { return { id: f.id, label: f.label, sub: f.sub, desc: f.desc, sample: f.sample }; }); },
     setTheme: function (id) { state.themeIsManual = true; selectTheme(id, true); },
     runNow: function () { return runPipeline(); },
     getDeck: function () { return state.run && state.run.deck; },

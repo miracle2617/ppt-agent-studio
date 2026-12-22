@@ -52,6 +52,8 @@ def main():
           const d = PPTAPI.getDeck(), g = PPTAPI.geometry(), qa = PPTAPI.getQa();
           return {title: d.title, theme: d.themeId, slides: d.slides.length,
                   layouts: d.slides.map(s => s.type),
+                  format: d.format ? d.format.id : null,
+                  notes: d.slides.map(s => !!(s.notes && s.coaching)).filter(Boolean).length,
                   geo: {
                     bounds: g.bounds.length,
                     overlaps: g.overlaps.length,
@@ -147,6 +149,21 @@ def main():
         run('지점별 상반기 매출 자료로 성과 보고 PPT 9장 만들어줘. 매출 합계, 상위 지점, 하반기 개선안 포함',
             [os.path.join(ROOT, 'tests', 'fixtures', '지점별_월별_매출_2026.csv')])
         results.append(save(page, '03_지점매출_첨부파일_9장.pptx'))
+
+        # 6) 6대 발표 포맷 (+ 슬라이드별 발표자 노트·발표 지침)
+        fmt_runs = [
+            ('ted', '스타벅스 신메뉴 출시 캠페인 성과에 대한 전체 PPT를 슬라이드별로 만들어줘. 제목, 핵심, 예시, 데이터, 비유, 시각자료 제안과 CTA 마무리까지 넣어줘. TED강연처럼 구성해줘', '06_포맷_ted_9장.pptx'),
+            ('deep_research', '심층 리서치로 "반도체"에 대한 PPT를 만들어 줘. 실제 통계, 사례 연구, 전문가 인용구, 예시를 넣고 신뢰할 수 있는 출처와 참고 문헌까지 포함해 설득력 있게 구성해 줘', '07_포맷_deep_research_9장.pptx'),
+            ('eli10', '초보자용 "반도체" PPT를 만들어줘. 복잡한 개념을 쉬운 설명, 비유, 단계별 논리로 풀어 10살 아이도 이해할 만큼 명확하게 구성해 줘', '08_포맷_eli10_9장.pptx'),
+            ('pitch', '내 비즈니스 "반려동물 원격 진료 구독 플랫폼"의 투자자용 피치덱을 만들어 줘. 문제, 해결책, 시장 규모, 제품, 수익 모델, 경쟁 우위, 재무 예측, 팀 소개와 최종 발표 대본까지 포함해 줘', '09_포맷_pitch_11장.pptx'),
+            ('corporate', '스타벅스에 대한 공식 기업용 PPT를 만들어 줘. 전문적인 어조로 차트, 표, SWOT 분석, 트렌드, 전망과 데이터 기반 제안까지 넣어 이사회 보고용으로 구상해 줘', '10_포맷_corporate_9장.pptx'),
+            ('storytelling', '후킹, 갈등, 여정, 인사이트, 변화 CTA 구조로 "스타벅스" PPT를 감성적이고 설득력 있게 만들어 줘', '11_포맷_storytelling_9장.pptx'),
+        ]
+        for fid, pr, fname in fmt_runs:
+            print('[6] 발표 포맷 ' + fid)
+            reset()
+            run(pr)
+            results.append(save(page, fname))
 
         browser.close()
     httpd.shutdown()

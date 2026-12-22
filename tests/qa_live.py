@@ -185,6 +185,68 @@ def main():
             ck.ok('라이브 구성 다양성 — ' + nm + ' 덱은 캠페인 덱과 다른 순서', dv['sig'] != starbucks_sig, dv['sig'][:120])
             shot(page, shotname, full=True)
 
+        print('\n[A-3] 라이브 6대 포맷 · 슬라이드별 발표자 노트 · PPTX notesSlides')
+        page.goto(BASE, wait_until='networkidle')
+        page.wait_for_timeout(400)
+        live_chips = page.evaluate('() => Array.from(document.querySelectorAll("#formatChips .format-chip")).map(b => b.dataset.format)')
+        ck.ok('라이브 발표 스타일 칩 7개 (자동 감지 + 6종)', live_chips == ['auto', 'ted', 'deep_research', 'eli10', 'pitch', 'corporate', 'storytelling'], live_chips)
+        page.fill('#formatTopic', '인공지능 교육')
+        page.click('#formatChips .format-chip[data-format="ted"]')
+        page.wait_for_timeout(200)
+        ck.ok('라이브 칩 클릭 → 주제 반영 프롬프트 예시', '인공지능 교육' in page.input_value('#prompt') and 'TED' in page.input_value('#prompt'), page.input_value('#prompt')[:80])
+        live_formats = [
+            ('pitch', '내 비즈니스 "반려동물 원격 진료 구독 플랫폼"의 투자자용 피치덱을 만들어 줘. 문제, 해결책, 시장 규모, 제품, 수익 모델, 경쟁 우위, 재무 예측, 팀 소개와 최종 발표 대본까지 포함해 줘', '반려동물 원격 진료 구독 플랫폼', 11, 'PITCH · FINAL SCRIPT', 'live-13-live-format-pitch.png', 10),
+            ('ted', '"스타벅스"에 대한 전체 PPT를 슬라이드별로 만들어줘. 제목, 핵심, 예시, 데이터, 비유, 시각자료 제안과 CTA 마무리까지 넣어줘. TED강연처럼 구성해줘', '스타벅스', 9, 'TED · VISUAL', 'live-14-live-format-ted.png', 7),
+            ('corporate', '"스타벅스"에 대한 공식 기업용 PPT를 만들어 줘. 전문적인 어조로 차트, 표, SWOT 분석, 트렌드, 전망과 데이터 기반 제안까지 넣어 이사회 보고용으로 구상해 줘', '스타벅스', 9, 'SWOT MATRIX', 'live-15-live-format-corporate-swot.png', 7),
+            ('storytelling', '후킹, 갈등, 여정, 인사이트, 변화 CTA 구조로 "스타벅스" PPT를 감성적이고 설득력 있게 만들어 줘', '스타벅스', 9, 'STORY · CTA', 'live-16-live-format-storytelling.png', 6),
+        ]
+        live_sigs = {}
+        for fid, pr, topic, min_n, must_ey, shotname, req_n in live_formats:
+            page.evaluate('t => PPTAPI.setPrompt(t)', pr)
+            page.wait_for_timeout(150)
+            ck.ok('라이브 자동 감지 — ' + fid, page.evaluate('() => PPTAPI.getFormat()') == fid, page.evaluate('() => PPTAPI.getFormat()'))
+            page.evaluate('() => PPTAPI.runNow()')
+            page.wait_for_function('() => !PPTAPI.state().busy && PPTAPI.state().hasDeck', timeout=180000)
+            page.wait_for_timeout(600)
+            dv = page.evaluate('''() => { const d=PPTAPI.getDeck(), q=PPTAPI.getQa(), g=PPTAPI.geometry(), sp=PPTAPI.getSpec(); const c=q.copy||{}; return {n:d.slides.length, fmt:d.format&&d.format.id, topic:sp.topic, ey:d.slides.map(s=>s.eyebrow||''), roles:d.slides.map(s=>s.role), titles:d.slides.map(s=>s.title), notes:d.slides.map(s=>s.notes||''), coach:d.slides.map(s=>s.coaching||''), texts:d.slides.map((s,i)=>PPTAPI.slideText(i)), gridNotes:document.querySelectorAll('#grid .slide-card .slide-card-notes').length, fmtItem:q.items.find(i=>i.id==='format'), topicItem:q.items.find(i=>i.id==='format-topic'), notesItem:q.items.find(i=>i.id==='notes'), concise:(q.items.find(i=>i.id==='concise')||{}).status, missing:q.summary.missing, copy:c, geo:[g.bounds.length,g.overlaps.length,g.overflows.length]}; }''')
+            live_sigs[fid] = '>'.join(dv['roles'])
+            ck.ok(f'라이브 {fid} 생성 — {dv["topic"]} · {dv["n"]}장', dv['fmt'] == fid and dv['topic'] == topic and dv['n'] >= min_n, (dv['fmt'], dv['topic'], dv['n'], dv['titles'][:2]))
+            ck.ok(f'라이브 {fid} 필수 구성 {req_n}/{req_n} · 누락 0', dv['fmtItem'] and dv['fmtItem']['status'] == 'pass' and (str(req_n) + '/' + str(req_n)) in dv['fmtItem']['label'] and dv['missing'] == 0, dv['fmtItem'])
+            ck.ok(f'라이브 {fid} 필수 섹션 eyebrow 포함 ({must_ey})', must_ey in dv['ey'], dv['ey'])
+            ck.ok(f'라이브 {fid} 모든 슬라이드 주제·노트·지침', dv['topicItem'] and dv['topicItem']['status'] == 'pass' and dv['notesItem'] and dv['notesItem']['status'] == 'pass' and all(topic in t for t in dv['texts']) and all(topic in x for x in dv['notes']) and all(len(x) > 10 for x in dv['notes']) and all(len(x) > 10 for x in dv['coach']), (dv['topicItem'] and dv['topicItem']['status'], dv['notesItem'] and dv['notesItem']['status']))
+            ck.ok(f'라이브 {fid} 문체 게이트 · 기하 0건', dv['concise'] == 'pass' and dv['copy'].get('ai', 0) == 0 and dv['copy'].get('encoded', 0) == 0 and dv['copy'].get('trunc', 0) == 0 and dv['copy'].get('layoutTrunc', 0) == 0 and dv['copy'].get('dashes', 9) <= 1 and dv['geo'] == [0, 0, 0], (dv['copy'], dv['geo']))
+            ck.ok(f'라이브 {fid} 그리드 발표자 노트 표시', dv['gridNotes'] == dv['n'] and dv['gridNotes'] > 0, dv['gridNotes'])
+            shot(page, shotname, full=True)
+            if fid == 'pitch':
+                page.click('#grid .slide-card[data-slide="0"]')
+                page.wait_for_timeout(500)
+                ck.ok('라이브 편집기 발표자 노트·지침 영역 표시', page.is_visible('#edNotes') and page.locator('#edNotesInput[contenteditable="true"]').count() == 1, page.inner_text('#edNotes')[:50])
+                shot(page, 'live-17-live-notes-editor.png')
+                new_note = '라이브 편집기에서 고친 발표자 노트: 반려동물 원격 진료 구독 플랫폼의 문제부터 말한다.'
+                page.evaluate('''(txt) => { const el=document.getElementById('edNotesInput'); el.focus(); el.textContent=txt; el.dispatchEvent(new FocusEvent('focusout', {bubbles:true})); }''', new_note)
+                page.wait_for_timeout(400)
+                ck.ok('라이브 발표자 노트 인라인 수정 → 모델 반영', page.evaluate('() => PPTAPI.getDeck().slides[0].notes') == new_note, page.evaluate('() => PPTAPI.getDeck().slides[0].notes')[:40])
+                page.evaluate('() => PPTAPI.closeEditor()')
+                page.wait_for_timeout(200)
+                with page.expect_download(timeout=20000) as dl:
+                    page.click('#downloadBtn')
+                dd = dl.value
+                lpath = os.path.join(OUT, 'pptx', 'live_format_pitch.pptx')
+                dd.save_as(lpath)
+                zf = zipfile.ZipFile(lpath)
+                nparts = [x for x in zf.namelist() if x.startswith('ppt/notesSlides/notesSlide') and x.endswith('.xml')]
+                ck.ok('라이브 피치덱 PPTX 다운로드 + notesSlides 11파트', dd.suggested_filename.endswith('.pptx') and len(nparts) == 11, (dd.suggested_filename, len(nparts)))
+                try:
+                    from pptx import Presentation
+                    prs = Presentation(lpath)
+                    nt = [prs.slides[i].notes_slide.notes_text_frame.text for i in range(len(prs.slides))]
+                    ck.ok('라이브 PPTX python-pptx 노트 11장 + 편집 반영', len(prs.slides) == 11 and all('발표자 노트' in t and '발표 지침' in t for t in nt) and new_note in nt[0], [t[:20] for t in nt[:2]])
+                except Exception as e:
+                    ck.ok('라이브 PPTX python-pptx 노트 확인', False, str(e)[:120])
+                page.goto(BASE, wait_until='networkidle')
+                page.wait_for_timeout(400)
+        ck.ok('라이브 4개 핵심 포맷이 서로 다른 슬라이드 구성', len(set(live_sigs.values())) == 4, [v[:60] for v in live_sigs.values()])
+
         print('\n[B] 모바일 390')
         m = b.new_context(viewport={'width': 390, 'height': 844}, device_scale_factor=2, is_mobile=True, has_touch=True)
         mp = m.new_page()

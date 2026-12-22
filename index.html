@@ -56,7 +56,7 @@
       <p class="hero-sub">자료조사 · 글쓰기·요구사항 · 디자인 · 일관성 검수 에이전트가 차례로 실행됩니다. 슬라이드를 클릭해 직접 고치고, 표·차트·도형까지 편집되는 <b>네이티브 .pptx</b>로 내려받으세요.</p>
       <div class="hero-stats" aria-hidden="true">
         <span><b>4</b> 전문 에이전트</span>
-        <span><b>8</b> 목적별 레이아웃</span>
+        <span><b>6</b> 발표 스타일 (TED·리서치·쉬운 설명·피치·기업·스토리)</span>
         <span><b>66</b> 테마 (기본 6 + 60팩)</span>
         <span><b>0</b> 지어낸 수치</span>
       </div>
@@ -81,6 +81,19 @@
           <button type="button" data-fill="삼성전자 vs SK하이닉스 비교 PPT 8장 만들어줘">삼성전자 vs SK하이닉스 · 8장</button>
           <button type="button" data-fill="지점별 상반기 매출 자료로 성과 보고 PPT 9장 만들어줘. 매출 합계, 상위 지점, 하반기 개선안 포함">첨부 자료 · 지점 매출 보고</button>
           <button type="button" data-fill="2026년 반도체 시장 동향과 주요 기업 전략 PPT 10장 만들어줘">시장 동향 · 10장</button>
+        </div>
+
+        <div class="format-block" id="formatBlock">
+          <div class="field-head">
+            <span class="field-label" id="formatLabel"><span class="num">★</span> 발표 스타일을 고르세요</span>
+            <span class="optional">칩을 누르면 그 스타일의 프롬프트로 자연스럽게 채워집니다</span>
+          </div>
+          <div class="format-topic-row">
+            <label class="sr-only" for="formatTopic">주제 또는 아이디어</label>
+            <input id="formatTopic" type="text" maxlength="60" autocomplete="off" placeholder="주제·아이디어를 먼저 적어 보세요 (예: 인공지능 교육 · 반려동물 원격 진료 구독 플랫폼)">
+            <span class="format-topic-note">비워 두면 예시 주제로 채워집니다</span>
+          </div>
+          <div id="formatChips" class="format-chips" role="radiogroup" aria-label="발표 스타일 6종 + 자동 감지"></div>
         </div>
 
         <div class="upload-row">
@@ -218,6 +231,22 @@
         <div class="editor-stage">
           <div id="edFrame" class="slide-frame big"></div>
           <p class="edit-hint"><span class="dot"></span> 점선으로 표시된 제목·본문·KPI·표 칸을 누르면 바로 수정할 수 있습니다. 바깥을 누르거나 Enter를 치면 저장, Esc를 누르면 취소됩니다.</p>
+          <section id="edNotes" class="ed-notes" aria-label="발표자 노트 · 발표 지침">
+            <div class="ed-notes-head">
+              <h3>발표자 노트 · 발표 지침</h3>
+              <span class="hint">눌러서 고치면 그리드와 PPTX 노트 슬라이드에도 바로 반영됩니다</span>
+            </div>
+            <div class="ed-notes-grid">
+              <div class="ed-note-box">
+                <span class="ed-note-label">발표자 노트 (대본)</span>
+                <div id="edNotesInput" class="ed-note-field" contenteditable="true" spellcheck="false" tabindex="0" role="textbox" aria-multiline="true" aria-label="발표자 노트" data-edit="notes"></div>
+              </div>
+              <div class="ed-note-box">
+                <span class="ed-note-label">발표 지침 (시간·강조·톤·전환)</span>
+                <div id="edCoachingInput" class="ed-note-field" contenteditable="true" spellcheck="false" tabindex="0" role="textbox" aria-multiline="true" aria-label="발표 지침" data-edit="coaching"></div>
+              </div>
+            </div>
+          </section>
         </div>
         <aside class="editor-side">
           <section class="side-card">
