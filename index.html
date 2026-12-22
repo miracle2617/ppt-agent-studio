@@ -41,6 +41,13 @@
 </header>
 
 <main id="main">
+  <div id="restoreBar" class="restore-bar" hidden role="status">
+    <span id="restoreText"></span>
+    <span class="restore-actions">
+      <button id="restoreYes" class="primary-btn small" type="button">이어서 하기</button>
+      <button id="restoreNo" class="ghost-btn" type="button">지우기</button>
+    </span>
+  </div>
   <!-- ============================== STEP 1 ============================== -->
   <section class="panel input-panel" id="step1" aria-label="1단계 — 요청과 자료">
     <div class="hero">
@@ -105,6 +112,11 @@
         <div id="themeNote" class="theme-note">버건디 컨설팅 · 스냅덱 기본 테마</div>
 
         <div class="opts">
+          <div class="meta-fields">
+            <label for="author">표지에 넣을 작성자·부서 <span class="optional">선택</span></label>
+            <input id="author" type="text" maxlength="40" autocomplete="off" placeholder="예: 마케팅팀">
+            <label class="check-line"><input id="branding" type="checkbox" checked> 슬라이드에 ‘SnapDeck Studio’ 이름 넣기</label>
+          </div>
           <label class="switch">
             <input id="webSearch" type="checkbox" checked>
             <span class="switch-track" aria-hidden="true"><i></i></span>
@@ -117,7 +129,7 @@
             <summary>고급 — OpenAI 키 (BYOK, 선택)</summary>
             <label class="sr-only" for="apiKey">OpenAI API 키</label>
             <input id="apiKey" type="password" autocomplete="off" spellcheck="false" placeholder="sk-... (이 브라우저 탭에서만 사용)">
-            <p class="mini">키는 서버에 저장·전송하지 않습니다. 입력하면 <b>web_search_preview</b> 실시간 검색과 사진 설명에만 씁니다.</p>
+            <p class="mini">키는 저장하지 않습니다. 실시간 검색(<b>web_search_preview</b>)과 사진 설명을 할 때만 OpenAI로 보냅니다. 이때 요청 글과 올린 사진도 OpenAI로 갑니다.</p>
           </details>
         </div>
 
@@ -140,6 +152,9 @@
       </div>
       <div class="result-actions">
         <span id="deckMeta" class="meta-badge" hidden></span>
+        <span id="saveNote" class="save-note" aria-live="polite"></span>
+        <button id="undoBtn" class="ghost-btn" type="button" disabled title="실행 취소 (Ctrl+Z)">↶ 취소</button>
+        <button id="redoBtn" class="ghost-btn" type="button" disabled title="다시 실행 (Ctrl+Y)">↷ 다시</button>
         <button id="editPromptBtn" class="ghost-btn" type="button">요청·자료 수정</button>
         <button id="downloadBtn" class="primary-btn small" type="button" disabled>
           <span>PPTX 내려받기</span>
@@ -190,6 +205,8 @@
           <h2 id="edTitle">슬라이드 편집</h2>
         </div>
         <div class="editor-nav">
+          <button id="edUndo" class="ghost-btn" type="button" disabled aria-label="실행 취소">↶</button>
+          <button id="edRedo" class="ghost-btn" type="button" disabled aria-label="다시 실행">↷</button>
           <button id="edPrev" class="ghost-btn" type="button">← 이전</button>
           <span id="edCount" class="count-badge">1 / 9</span>
           <button id="edNext" class="ghost-btn" type="button">다음 →</button>
@@ -199,7 +216,7 @@
       <div class="editor-body">
         <div class="editor-stage">
           <div id="edFrame" class="slide-frame big"></div>
-          <p class="edit-hint"><span class="dot"></span> 점선으로 표시된 제목·본문·KPI·표 칸을 누르면 바로 수정할 수 있습니다. 수정 후 바깥을 누르면 반영됩니다.</p>
+          <p class="edit-hint"><span class="dot"></span> 점선으로 표시된 제목·본문·KPI·표 칸을 누르면 바로 수정할 수 있습니다. 바깥을 누르거나 Enter를 치면 저장, Esc를 누르면 취소됩니다.</p>
         </div>
         <aside class="editor-side">
           <section class="side-card">
@@ -220,6 +237,18 @@
             </div>
             <button id="regenBtn" class="ghost-btn wide" type="button">이 슬라이드만 다시 생성 ↻</button>
             <div id="reviseLog" class="revise-log" aria-live="polite"></div>
+          </section>
+          <section class="side-card">
+            <h3>슬라이드 추가·순서</h3>
+            <div class="slide-ops">
+              <label class="sr-only" for="slKind">새 슬라이드 종류</label>
+              <select id="slKind"><option value="cards">카드</option><option value="table">표</option><option value="timeline">일정</option></select>
+              <button id="slAdd" class="ghost-btn" type="button">+ 뒤에 추가</button>
+              <button id="slDup" class="ghost-btn" type="button">복제</button>
+              <button id="slUp" class="ghost-btn" type="button">← 앞으로</button>
+              <button id="slDown" class="ghost-btn" type="button">뒤로 →</button>
+              <button id="slDel" class="ghost-btn danger" type="button">삭제</button>
+            </div>
           </section>
           <section class="side-card">
             <h3>레이아웃 · 테마</h3>

@@ -57,8 +57,8 @@
       title: chart.title || '차트 데이터',
       sheets: [{
         name: SHEET,
+        /* 제목 줄을 넣으면 차트가 가리키는 칸(2행부터)이 어긋난다 → 1행은 항목 이름, 2행부터 값 */
         blocks: [
-          { t: 'title', text: chart.title || '차트 데이터' },
           { t: 'table', cols: cols, rows: rows, totals: false, autofilter: false }
         ]
       }]

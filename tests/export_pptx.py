@@ -67,6 +67,10 @@ def main():
     with sync_playwright() as p:
         browser = p.chromium.launch()
         page = browser.new_page(viewport={'width': 1440, 'height': 1000})
+        if os.environ.get('OFFLINE') == '1':
+            sys.path.insert(0, os.path.join(ROOT, 'tests'))
+            from mock_web import install
+            install(page)
         page.on('pageerror', lambda e: errors.append('pageerror: ' + str(e)))
         page.on('console', lambda m: errors.append('console: ' + m.text) if m.type == 'error' else None)
         page.goto(f'http://127.0.0.1:{PORT}/', wait_until='networkidle')
@@ -94,6 +98,7 @@ def main():
 
         # 4) 테마 변경(내용 유지) — 네이비 → 디자인 팩
         print('[4] 테마 변경 후 (내용 유지)')
+        page.evaluate('() => { window.__titles = JSON.stringify(PPTAPI.getDeck().slides.map(s => s.title)); }')
         page.evaluate('() => PPTAPI.setTheme("navy")')
         page.wait_for_timeout(300)
         results.append(save(page, '04a_스타벅스_네이비테마_9장.pptx'))
@@ -104,7 +109,7 @@ def main():
         page.wait_for_timeout(300)
         results.append(save(page, '04c_스타벅스_다크팩_9장.pptx'))
         # 내용이 테마 변경으로 바뀌지 않았는지 확인
-        same = page.evaluate('''() => { const d = PPTAPI.getDeck(); return d.themeId === 'pack:ppt-dark-tech' && d.slides.length === 9 && d.slides[1].kpis && d.slides[1].kpis.length >= 3 && d.slides[1].kpis[0].value === '3조 2천억'; }''')
+        same = page.evaluate('''() => { const d = PPTAPI.getDeck(); return d.themeId === 'pack:ppt-dark-tech' && d.slides.length === 9 && JSON.stringify(d.slides.map(s => s.title)) === window.__titles; }''')
         print('   테마 변경(팩·다크) 후 내용 유지:', same)
 
         # 5) 부분 수정 후 다시 저장 (원래 테마로)

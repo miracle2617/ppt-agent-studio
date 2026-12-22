@@ -25,6 +25,8 @@ import zipfile
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(ROOT, 'tests', 'out')
 PORT = int(os.environ.get('PORT', '8199'))
+OFFLINE = os.environ.get('OFFLINE') == '1'   # 1 이면 tests/mock_web.py 의 시험용 자료를 쓴다
+sys.path.insert(0, os.path.join(ROOT, 'tests'))
 
 
 class H(http.server.SimpleHTTPRequestHandler):
@@ -69,6 +71,9 @@ def main():
         browser = p.chromium.launch()
         ctx = browser.new_context(viewport={'width': 1440, 'height': 1000}, accept_downloads=True)
         page = ctx.new_page()
+        if OFFLINE:
+            from mock_web import install
+            install(page)
         page.on('pageerror', lambda e: errors.append('pageerror: ' + str(e)))
         page.on('console', lambda m: errors.append('console: ' + m.text) if m.type == 'error' else None)
         page.goto(f'http://127.0.0.1:{PORT}/', wait_until='networkidle')
@@ -113,7 +118,7 @@ def main():
         chk = page.evaluate('() => ({n: document.querySelectorAll("#checklist .check-item").length, summary: document.querySelector("#checkSummary").textContent, pass: document.querySelectorAll("#checklist .is-pass").length, missing: document.querySelectorAll("#checklist .is-missing").length, note: document.querySelectorAll("#checklist .is-note").length})')
         ck.ok('요청 완수 점검 체크리스트 표시', chk['n'] >= 8 and chk['missing'] == 0 and chk['pass'] >= 7, chk)
         src = page.evaluate('() => ({n: document.querySelectorAll("#sources .src-item").length, count: document.querySelector("#sourceCount").textContent})')
-        ck.ok('출처 목록 표시', src['n'] >= 3, src)
+        ck.ok('출처 목록 표시', src['n'] >= (1 if OFFLINE else 3), src)
         ck.ok('결과 화면 가로 스크롤 0', scroll_ok(page))
 
         print('\n[4] 슬라이드 확대 편집 · 인라인 편집')
@@ -178,7 +183,8 @@ def main():
 
         r4 = page.evaluate('() => PPTAPI.regenerate()')
         page.wait_for_timeout(250)
-        ck.ok('이 슬라이드만 재생성', r4 and r4.get('ok') and page.evaluate('() => (PPTAPI.getDeck().slides[3].revisions || []).length >= 4'), r4.get('note'))
+        # 바꿔 넣을 자료가 없으면 '그대로 두었다'고 말해야 한다 (바꾼 척하지 않는다)
+        ck.ok('이 슬라이드만 재생성', r4 and (r4.get('ok') or '그대로' in r4.get('note', '')) and page.evaluate('() => (PPTAPI.getDeck().slides[3].revisions || []).length >= 4'), r4.get('note'))
         g2 = page.evaluate('() => { const g=PPTAPI.geometry(); return {bounds:g.bounds.length, overlaps:g.overlaps.length, overflows:g.overflows.length}; }')
         ck.ok('수정·재생성 후 전체 기하 검사 0건', g2 == {'bounds': 0, 'overlaps': 0, 'overflows': 0}, g2)
         page.evaluate('() => PPTAPI.closeEditor()')
@@ -257,8 +263,7 @@ def main():
         ck.ok('6장 요청 반영', page.evaluate('() => PPTAPI.getDeck().slides.length') == 6, page.evaluate('() => PPTAPI.getDeck().slides.length'))
 
         print('\n[9] 첨부 CSV 기반 덱 + 필수 포함 체크리스트')
-        page.evaluate('() => location.reload()')
-        page.wait_for_load_state('networkidle')
+        page.reload(wait_until='networkidle')
         page.set_input_files('#file', os.path.join(ROOT, 'tests', 'fixtures', '지점별_월별_매출_2026.csv'))
         page.wait_for_timeout(1400)
         fl = page.inner_text('#fileList')
@@ -281,6 +286,8 @@ def main():
         print('\n[10] 모바일 390px')
         m = browser.new_context(viewport={'width': 390, 'height': 844}, device_scale_factor=2, is_mobile=True, has_touch=True)
         mp = m.new_page()
+        if OFFLINE:
+            install(mp)
         m_err = []
         mp.on('pageerror', lambda e: m_err.append('pageerror: ' + str(e)))
         mp.on('console', lambda msg: m_err.append('console: ' + msg.text) if msg.type == 'error' else None)

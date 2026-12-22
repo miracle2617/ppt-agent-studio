@@ -53,7 +53,7 @@
 
   function serCommon(se, i, spec, sheetName, first, last, cats) {
     return '<c:ser><c:idx val="' + i + '"/><c:order val="' + i + '"/>' +
-      '<c:tx><c:strRef><c:f>' + esc(ref(sheetName, se.nameCol || spec.catCol, first, first)) + '</c:f>' +
+      '<c:tx><c:strRef><c:f>' + esc(quoteSheet(sheetName) + '!$' + se.col + '$' + Math.max(1, first - 1)) + '</c:f>' +
       '<c:strCache><c:ptCount val="1"/><c:pt idx="0"><c:v>' + esc(se.name || '') + '</c:v></c:pt></c:strCache></c:strRef></c:tx>' +
       '<c:spPr><a:solidFill><a:srgbClr val="' + (se.color || PALETTE[i % PALETTE.length]) + '"/></a:solidFill>' +
       '<a:ln w="19050"><a:solidFill><a:srgbClr val="' + (se.color || PALETTE[i % PALETTE.length]) + '"/></a:solidFill></a:ln></c:spPr>';
@@ -79,31 +79,36 @@
     return out;
   }
 
-  function dLbls(show) {
+  /* mode: 'val'(값) | 'pct'(비율) */
+  function dLbls(show, mode, fmt, color) {
     if (!show) return '';
-    return '<c:dLbls><c:showLegendKey val="0"/><c:showVal val="1"/><c:showCatName val="0"/>' +
-      '<c:showSerName val="0"/><c:showPercent val="0"/><c:showBubbleSize val="0"/></c:dLbls>';
+    var pct = mode === 'pct';
+    return '<c:dLbls><c:numFmt formatCode="' + (pct ? '0%' : (fmt || '#,##0')) + '" sourceLinked="0"/>' +
+      '<c:spPr><a:noFill/><a:ln><a:noFill/></a:ln></c:spPr>' + txPr(900, color || INK, true) +
+      '<c:showLegendKey val="0"/><c:showVal val="' + (pct ? 0 : 1) + '"/><c:showCatName val="0"/>' +
+      '<c:showSerName val="0"/><c:showPercent val="' + (pct ? 1 : 0) + '"/><c:showBubbleSize val="0"/></c:dLbls>';
   }
 
-  function catAx(id, crossId) {
-    return '<c:catAx><c:axId val="' + id + '"/><c:scaling><c:orientation val="minMax"/></c:scaling>' +
-      '<c:delete val="0"/><c:axPos val="b"/>' +
+  /* horizontal: 가로 막대 — 항목 축은 왼쪽, 첫 항목이 맨 위 */
+  function catAx(id, crossId, horizontal) {
+    return '<c:catAx><c:axId val="' + id + '"/><c:scaling><c:orientation val="' + (horizontal ? 'maxMin' : 'minMax') + '"/></c:scaling>' +
+      '<c:delete val="0"/><c:axPos val="' + (horizontal ? 'l' : 'b') + '"/>' +
       '<c:numFmt formatCode="General" sourceLinked="1"/><c:majorTickMark val="none"/><c:minorTickMark val="none"/>' +
-      '<c:tickLblPos val="nextTo"/>' +
+      '<c:tickLblPos val="low"/>' +
       '<c:spPr><a:ln><a:solidFill><a:srgbClr val="' + AXIS + '"/></a:solidFill></a:ln></c:spPr>' +
       txPr(850, MUTED) +
       '<c:crossAx val="' + crossId + '"/><c:crosses val="autoZero"/><c:auto val="1"/>' +
       '<c:lblAlgn val="ctr"/><c:lblOffset val="100"/><c:noMultiLvlLbl val="0"/></c:catAx>';
   }
 
-  function valAx(id, crossId, fmt) {
+  function valAx(id, crossId, fmt, horizontal) {
     return '<c:valAx><c:axId val="' + id + '"/><c:scaling><c:orientation val="minMax"/></c:scaling>' +
-      '<c:delete val="0"/><c:axPos val="l"/>' +
+      '<c:delete val="0"/><c:axPos val="' + (horizontal ? 'b' : 'l') + '"/>' +
       '<c:majorGridlines><c:spPr><a:ln><a:solidFill><a:srgbClr val="' + GRID + '"/></a:solidFill></a:ln></c:spPr></c:majorGridlines>' +
       '<c:numFmt formatCode="' + (fmt || '#,##0') + '" sourceLinked="0"/>' +
       '<c:majorTickMark val="none"/><c:minorTickMark val="none"/><c:tickLblPos val="nextTo"/>' +
       '<c:spPr><a:ln><a:noFill/></a:ln></c:spPr>' + txPr(850, MUTED) +
-      '<c:crossAx val="' + crossId + '"/><c:crosses val="autoZero"/><c:crossBetween val="between"/></c:valAx>';
+      '<c:crossAx val="' + crossId + '"/><c:crosses val="' + (horizontal ? 'max' : 'autoZero') + '"/><c:crossBetween val="between"/></c:valAx>';
   }
 
   function legendBlock(pos) {
@@ -134,10 +139,10 @@
         piePoints((spec.cats || []).length) +
         catBlock(spec, sheetName, first, last) + valBlock(se, sheetName, first, last) + '</c:ser>';
       if (type === 'pie') {
-        body = '<c:pieChart><c:varyColors val="1"/>' + pieSer + dLbls(spec.dataLabels !== false) +
+        body = '<c:pieChart><c:varyColors val="1"/>' + pieSer + dLbls(spec.dataLabels !== false, 'pct', '', 'FFFFFF') +
           '<c:firstSliceAng val="0"/></c:pieChart>';
       } else {
-        body = '<c:doughnutChart><c:varyColors val="1"/>' + pieSer + dLbls(spec.dataLabels !== false) +
+        body = '<c:doughnutChart><c:varyColors val="1"/>' + pieSer + dLbls(spec.dataLabels !== false, 'pct', '', 'FFFFFF') +
           '<c:firstSliceAng val="0"/><c:holeSize val="58"/></c:doughnutChart>';
       }
     } else if (type === 'line' || type === 'area') {
@@ -146,7 +151,7 @@
         if (type === 'line') {
           inner += '<c:marker><c:symbol val="' + (s.marker || 'circle') + '"/><c:size val="5"/></c:marker>';
         }
-        inner += dLbls(spec.dataLabels === true) + catBlock(spec, sheetName, first, last) + valBlock(s, sheetName, first, last);
+        inner += dLbls(spec.dataLabels === true, 'val', fmt) + catBlock(spec, sheetName, first, last) + valBlock(s, sheetName, first, last);
         if (type === 'line') inner += '<c:smooth val="0"/>';
         return inner + '</c:ser>';
       }).join('');
@@ -160,13 +165,12 @@
       body = '<c:barChart><c:barDir val="' + dir + '"/><c:grouping val="clustered"/><c:varyColors val="0"/>' +
         series.map(function (s, i) {
           return serCommon(s, i, spec, sheetName, first, last, spec.cats) + '<c:invertIfNegative val="0"/>' +
-            dLbls(spec.dataLabels === true) + catBlock(spec, sheetName, first, last) + valBlock(s, sheetName, first, last) + '</c:ser>';
+            dLbls(spec.dataLabels === true, 'val', fmt) + catBlock(spec, sheetName, first, last) + valBlock(s, sheetName, first, last) + '</c:ser>';
         }).join('') +
         '<c:gapWidth val="70"/><c:overlap val="-10"/>' +
         '<c:axId val="111111111"/><c:axId val="222222222"/></c:barChart>';
-      axes = (dir === 'bar'
-        ? valAx('222222222', '111111111', fmt) + '<c:valAx><c:axId val="111111111"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="l"/><c:numFmt formatCode="General" sourceLinked="1"/><c:majorTickMark val="none"/><c:minorTickMark val="none"/><c:tickLblPos val="nextTo"/>' + txPr(850, MUTED) + '<c:crossAx val="222222222"/><c:crosses val="autoZero"/><c:crossBetween val="between"/></c:valAx>'
-        : catAx('111111111', '222222222') + valAx('222222222', '111111111', fmt));
+      /* 막대 차트는 항목 축(catAx) + 값 축(valAx) 한 쌍이어야 PowerPoint 가 연다 */
+      axes = catAx('111111111', '222222222', dir === 'bar') + valAx('222222222', '111111111', fmt, dir === 'bar');
     }
 
     return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
