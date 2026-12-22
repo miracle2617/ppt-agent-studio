@@ -236,6 +236,42 @@
     }
     return prim;
   }
+  /* 칸이 많이 비면 글자를 키운다. 같은 묶음(grow)은 같은 비율로 커져 크기가 들쭉날쭉하지 않다. */
+  var BODY_MAX = 17;
+  function grownParas(paras, k, hk) {
+    return paras.map(function (p) {
+      return Object.assign({}, p, {
+        after: p.after * Math.min(k, 1.3),
+        runs: p.runs.map(function (r) {
+          var cap = r.font === 'head' ? hk : (r.size <= 9 && !r.marker ? 1.25 : 1.8);
+          var size = r.size * Math.min(k, cap);
+          if (r.font !== 'head') size = Math.max(r.size, Math.min(size, BODY_MAX));
+          return Object.assign({}, r, { size: Math.round(size * 10) / 10 });
+        })
+      });
+    });
+  }
+  function growGroups(prims) {
+    var groups = {};
+    prims.forEach(function (p) { if (p.t === 'text' && p.grow) (groups[p.grow] = groups[p.grow] || []).push(p); });
+    Object.keys(groups).forEach(function (g) {
+      for (var k = 1.8; k > 1.01; k -= 0.05) {
+        /* 제목까지 함께 키워 보고, 제목 줄이 늘어나면 본문만 키운다 */
+        var hk = [Math.min(k, 1.3), 1].filter(function (h) { return groups[g].every(function (p) { return growOk(p, k, h); }); })[0];
+        if (hk) { groups[g].forEach(function (p) { p.paras = grownParas(p.paras, k, hk); }); return; }
+      }
+    });
+  }
+  function growOk(p, k, hk) {
+    var pad = padOf(p), w = (p.w - 2 * pad) * 72, h = (p.h - 2 * pad) * 72;
+    var big = grownParas(p.paras, k, hk);
+    if (measureParas(big, w, 1) > h * 0.88) return false;
+    return big.every(function (q, i) {
+      if (!q.runs.some(function (r) { return r.font === 'head'; })) return true;
+      function mx(rs) { return Math.max.apply(null, rs.map(function (r) { return r.size; })); }
+      return countLines(paraInnerText(q), w, mx(q.runs), 1) <= countLines(paraInnerText(q), w, mx(p.paras[i].runs), 1);
+    });
+  }
   function truncateLongest(paras) {
     var cand = null, best = 0;
     (paras || []).forEach(function (p) {
@@ -270,7 +306,7 @@
       t: 'text', x: r3(x), y: r3(y), w: r3(w), h: r3(h), paras: paras || [],
       anchor: opt.anchor || 't', fill: opt.fill ? hx(opt.fill) : null,
       radius: opt.radius || 0, line: opt.line || null, pad: opt.pad !== undefined ? opt.pad : undefined,
-      dev: opt.dev || null
+      dev: opt.dev || null, isTitle: !!opt.isTitle, grow: opt.grow || ''
     };
   }
   function run(text, size, color, o) {
@@ -303,12 +339,12 @@
     prims.push(T(0.6, 0.40, 9.4, 0.24, [P(eyebrow, 9, th.accent, { bold: true, spc: 110, font: 'body' })]));
     prims.push(T(10.7, 0.40, 2.033, 0.24, [para([run(pad2(page) + ' / ' + pad2(total), 9, th.soft)], { align: 'r' })]));
     var ts = titleSize(slide.title || '', 12.133, 0.74, 22, 15);
-    prims.push(T(0.6, 0.66, 12.133, 0.74, [para([run(slide.title || '', ts, th.ink, { bold: true, font: 'head' })], { line: 1.04, edit: { path: 'title' } })]));
+    prims.push(T(0.6, 0.66, 12.133, 0.74, [para([run(slide.title || '', ts, th.ink, { bold: true, font: 'head' })], { line: 1.04, edit: { path: 'title' } })], { isTitle: true }));
     prims.push(R(0.6, 1.43, 0.66, 0.055, th.accent, 0));
     /* 꼬리말 */
     prims.push(R(0.6, 7.0, 12.133, 0.01, th.border, 0));
-    prims.push(T(0.6, 7.06, 9.4, 0.24, [P(cut(deck.footer || 'SnapDeck Studio', 78), 7.5, th.soft)]));
-    prims.push(T(10.7, 7.06, 2.033, 0.24, [para([run('SnapDeck Studio', 7.5, th.soft)], { align: 'r' })]));
+    prims.push(T(0.6, 7.06, 9.4, 0.24, [P(cut(deck.footer || deck.title || '', 78), 7.5, th.soft)]));
+    if (deck.branding !== false) prims.push(T(10.7, 7.06, 2.033, 0.24, [para([run('SnapDeck Studio', 7.5, th.soft)], { align: 'r' })]));
     if (slide.source) prims.push(T(0.6, 6.66, 12.133, 0.24, [P(cut(slide.source, 122), 7.5, th.soft)]));
   }
 
@@ -318,13 +354,15 @@
     prims.push(E(10.3, 0.55, 2.85, 2.85, th.coverSoft, null));
     prims.push(E(10.75, 4.35, 2.4, 2.4, mix(th.coverBg, th.coverInk, 0.055), null));
     prims.push(E(9.35, 0.95, 0.34, 0.34, th.accent2, null));
+    if (deck.branding !== false) {
     var badge = T(0.9, 0.72, 3.15, 0.36, [P('SNAP DECK · MULTI-AGENT STUDIO', 8.5, th.coverInk, { bold: true, spc: 90 })],
       { fill: mix(th.coverBg, th.coverInk, 0.14), radius: 0.35, anchor: 'ctr' });
     badge.pad = 0.06; badge.paras[0].align = 'ctr';
     prims.push(badge);
-    prims.push(T(0.9, 2.0, 9.2, 0.32, [P(cut(slide.eyebrow || '2026 전략 보고서', 58), 11, th.coverMuted, { bold: true, spc: 60 })]));
+    }
+    prims.push(T(0.9, 2.0, 9.2, 0.32, [P(cut(slide.eyebrow || '', 58), 11, th.coverMuted, { bold: true, spc: 60 })]));
     var ts = titleSize(slide.title || '', 9.15, 1.86, 46, 26);
-    prims.push(T(0.9, 2.42, 9.15, 1.86, [para([run(slide.title || '', ts, th.coverInk, { bold: true, font: 'head' })], { line: 1.06, edit: { path: 'title' } })], { anchor: 't' }));
+    prims.push(T(0.9, 2.42, 9.15, 1.86, [para([run(slide.title || '', ts, th.coverInk, { bold: true, font: 'head' })], { line: 1.06, edit: { path: 'title' } })], { anchor: 't', isTitle: true }));
     prims.push(R(0.9, 4.42, 0.9, 0.05, th.accent2, 0));
     if (slide.subtitle) {
       prims.push(T(0.9, 4.62, 8.4, 0.8, [para([run(slide.subtitle, 14, th.coverMuted)], { line: 1.38, edit: { path: 'subtitle' } })]));
@@ -332,7 +370,7 @@
     prims.push(R(0.9, 5.98, 7.4, 0.012, th.coverLine, 0));
     var meta = [deck.date, deck.author, total + ' Slides'].filter(Boolean).join('  ·  ');
     prims.push(T(0.9, 6.16, 8.5, 0.3, [P(cut(meta, 96), 9.5, th.coverMuted)]));
-    prims.push(T(9.9, 6.16, 2.533, 0.3, [para([run('SnapDeck Studio', 9.5, th.coverMuted)], { align: 'r' })]));
+    if (deck.branding !== false) prims.push(T(9.9, 6.16, 2.533, 0.3, [para([run('SnapDeck Studio', 9.5, th.coverMuted)], { align: 'r' })]));
     return { bg: th.coverBg, prims: prims, layout: 'cover' };
   }
 
@@ -360,7 +398,7 @@
         para([run(cut(k.label || '', 30), 9.5, th.accent, { bold: true, spc: 20 })], { after: 6, edit: { path: 'kpis.' + i + '.label' } }),
         para(runs, { after: 5, line: 1.05, edit: { path: 'kpis.' + i + '.value' } }),
         para([run(cut(k.note || '', 52), 8.5, th.soft)], { line: 1.26, edit: { path: 'kpis.' + i + '.note' } })
-      ], { fill: th.card, radius: 0.06, pad: 0.2 }));
+      ], { fill: th.card, radius: 0.06, pad: 0.2, grow: 'kpi' }));
     });
     var bandY = 3.78, bandH = 2.78;
     prims.push(R(0.6, bandY, 12.133, bandH, th.insightFill, 0.06, null));
@@ -369,7 +407,7 @@
     var bParas = bullets.map(function (b, i) {
       return para([run('▪  ', 10, th.accent, { bold: true, marker: true }), run(b, 12.5, th.ink)], { after: 9, line: 1.28, edit: { path: 'bullets.' + i } });
     });
-    prims.push(T(0.86, bandY + 0.52, 11.6, bandH - 0.7, bParas));
+    prims.push(T(0.86, bandY + 0.52, 11.6, bandH - 0.7, bParas, { grow: 'bullets' }));
     return { bg: th.bg, prims: prims, layout: 'kpi-summary' };
   }
 
@@ -379,18 +417,22 @@
     header(prims, slide, deck, page, total, th);
     var cards = (slide.cards || []).slice(0, 4);
     var n = cards.length;
-    var cols = n === 2 ? 2 : (n === 3 ? 3 : 2);
-    var rows = n > 3 ? 2 : 1;
+    /* 사용자가 고른 열 수(2·3열)를 따른다. 지정이 없으면 장수에 맞춘다 */
+    var want = Number(slide.cols) || 0;
+    var cols = n <= 1 ? 1 : (n === 2 ? 2 : (want === 2 || want === 3 ? want : (n === 3 ? 3 : 2)));
+    var rows = Math.ceil(n / cols) || 1;
     var gap = 0.22;
     var w = (12.133 - gap * (cols - 1)) / cols;
     var top = 1.64, areaH = 4.92;
     var h = rows === 1 ? areaH : (areaH - gap) / 2;
-    var layoutName = cols === 2 && rows === 1 ? 'cards-2col' : (cols === 3 ? 'cards-3col' : 'cards-2x2');
+    var layoutName = cols === 2 && rows === 1 ? 'cards-2col' : (cols === 3 ? 'cards-3col' : (cols === 1 ? 'cards-1col' : 'cards-2x2'));
     var titleSizePt = cols === 3 ? 14 : (rows === 2 ? 13.5 : 15.5);
-    var bodySizePt = cols === 3 ? 10 : (rows === 2 ? 9.5 : 10.5);
+    var bodySizePt = cols === 3 ? (rows === 2 ? 9 : 10) : (rows === 2 ? 9.5 : 10.5);
     cards.forEach(function (c, i) {
       var col = i % cols, row = Math.floor(i / cols);
       var x = 0.6 + col * (w + gap), y = top + row * (h + gap);
+      /* 마지막 줄에 한 장만 남으면 줄 전체를 쓴다 (빈칸 방지) */
+      var cw = (i === n - 1 && col === 0 && cols > 1) ? 12.133 : w;
       var ps = [];
       ps.push(para([run(pad2(c.no || (i + 1)) + '  ·  ' + cut(c.tag || 'POINT', 18), 9, th.accent, { bold: true, spc: 70 })], { after: 7 }));
       ps.push(para([run(c.title || '', titleSizePt, th.ink, { bold: true, font: 'head' })], { after: 7, line: 1.14, edit: { path: 'cards.' + i + '.title' } }));
@@ -407,7 +449,7 @@
         }
       });
       if (c.foot) ps.push(para([run(cut(c.foot, 40), 8.5, th.soft, { bold: true })], { before: 6, line: 1.2 }));
-      prims.push(T(x, y, w, h, ps, { fill: th.card, radius: 0.06, pad: cols === 3 ? 0.26 : 0.3 }));
+      prims.push(T(x, y, cw, h, ps, { fill: th.card, radius: 0.06, pad: cols === 3 ? 0.26 : 0.3, grow: 'cards' }));
       /* 카드 상단 포인트 라인 */
       prims.push(R(x + 0.3, y, 0.52, 0.045, th.accent, 0));
     });
@@ -430,11 +472,11 @@
     var insParas = ins.map(function (b, i) {
       return para([run('▪  ', 9.5, th.accent, { bold: true, marker: true }), run(b, 10.5, th.ink)], { after: 9, line: 1.32, edit: { path: 'insights.' + i } });
     });
-    prims.push(T(8.64, 2.24, 3.83, hasCallout ? 2.62 : 3.95, insParas));
+    prims.push(T(8.64, 2.24, 3.83, hasCallout ? 2.62 : 3.95, insParas, { grow: 'ins' }));
     if (hasCallout) {
       prims.push(R(8.64, 4.92, 3.83, 0.012, th.border, 0));
       prims.push(T(8.64, 5.04, 3.83, 0.64, [para([run(slide.callout.value, 26, th.accent, { bold: true, font: 'head' })], { line: 1.05 })]));
-      prims.push(T(8.64, 5.7, 3.83, 0.68, [para([run(cut(slide.callout.label || '', 56), 9, th.soft)], { line: 1.25 })]));
+      prims.push(T(8.64, 5.7, 3.83, 0.68, [para([run(cut(slide.callout.label || '', 56), 9, th.soft)], { line: 1.25 })], { grow: 'callout' }));
     }
     return { bg: th.bg, prims: prims, layout: 'chart-insight' };
   }
@@ -456,12 +498,28 @@
     var headH = 0.46;
     var rowH = Math.min(0.78, Math.max(0.44, (maxTableH - headH) / Math.max(1, rows.length)));
     var tableH = headH + rows.length * rowH;
+    /* 모든 칸이 한 줄에 들어가면 표 글자를 12pt 로 키운다 */
+    var wSum = weights.reduce(function (a, b) { return a + b; }, 0) || 1;
+    var roomy = [headers].concat(rows).every(function (r) {
+      return r.every(function (c, i) { return textW(c, 12) <= (12.133 * weights[i] / wSum - 0.24) * 72; });
+    });
+    /* 칸마다 두 줄까지 보여 주고, 그래도 넘치면 줄인다. 화면과 .pptx 가 같은 글을 쓴다 */
+    var hs = roomy ? 11.5 : 10, bs = roomy ? 12 : 10.5;
+    function fitCell(c, i, size, hIn) {
+      var t = String(c === undefined || c === null ? '' : c), wpt = (12.133 * weights[i] / wSum - 0.26) * 72 * 0.96;
+      var max = Math.max(1, Math.floor((hIn - 0.08) * 72 / (size * 1.25)));
+      if (countLines(t, wpt, size, 1) <= max) return t;
+      while (t.length > 2 && countLines(t + '…', wpt, size, 1) > max) t = t.slice(0, -1);
+      return t.replace(/\s+$/, '') + '…';
+    }
+    headers = headers.map(function (c, i) { return fitCell(c, i, hs, headH); });
+    rows = rows.map(function (r) { return r.map(function (c, i) { return fitCell(c, i, bs, rowH); }); });
     prims.push({
       t: 'table', x: 0.6, y: top, w: 12.133, h: r3(tableH),
       rows: [headers].concat(rows), weights: weights,
       headH: headH, rowH: rowH, headFill: th.accent, headInk: th.onAccent,
       rowFill: th.card, altFill: th.band, line: th.border, ink: th.ink,
-      headSize: 10, size: 10.5, aligns: tb.aligns || null,
+      headSize: hs, size: bs, aligns: tb.aligns || null,
       editBase: 'table', headerRow: true
     });
     var afterY = top + tableH + 0.22;
@@ -473,7 +531,7 @@
       var ps = insight.map(function (b, i) {
         return para([run('▪  ', 9.5, th.accent, { bold: true, marker: true }), run(b, 10.5, th.ink)], { after: 5, line: 1.26, edit: { path: 'insights.' + i } });
       });
-      prims.push(T(0.86, afterY + 0.42, 11.6, bandH - 0.5 - noteH, ps));
+      prims.push(T(0.86, afterY + 0.42, 11.6, bandH - 0.5 - noteH, ps, { grow: 'ins' }));
       if (tb.note) prims.push(T(0.86, afterY + bandH - 0.33, 11.6, 0.24, [P(cut(tb.note, 140), 7.5, th.soft)]));
     } else if (tb.note) {
       prims.push(T(0.6, afterY, 12.133, 0.24, [P(cut(tb.note, 120), 8.5, th.soft)]));
@@ -503,9 +561,31 @@
         para([run(it.title || '', n === 4 ? 13.5 : 15, th.ink, { bold: true, font: 'head' })], { after: 6, line: 1.14, edit: { path: 'timeline.' + i + '.title' } }),
         para([run(it.body || '', n === 4 ? 9.5 : 10, th.ink)], { line: 1.36, edit: { path: 'timeline.' + i + '.body' } })
       ];
-      prims.push(T(x, 2.66, w, 3.9, ps, { fill: th.card, radius: 0.06, pad: 0.24 }));
+      prims.push(T(x, 2.66, w, 3.9, ps, { fill: th.card, radius: 0.06, pad: 0.24, grow: 'steps' }));
     });
     return { bg: th.bg, prims: prims, layout: 'timeline-roadmap' };
+  }
+
+  /* ---------------------------------------------------------- 사진 */
+  function layoutPhoto(slide, deck, page, total, th) {
+    var prims = [];
+    header(prims, slide, deck, page, total, th);
+    var im = slide.image || {};
+    var ratio = (Number(im.width) || 4) / (Number(im.height) || 3);
+    var text = slide.caption || '';
+    var boxW = text ? 7.9 : 12.133, boxH = 4.92;
+    var w = boxW, h = w / ratio;
+    if (h > boxH) { h = boxH; w = h * ratio; }
+    var ix = 0.6 + (boxW - w) / 2, iy = 1.64 + (boxH - h) / 2;
+    prims.push(R(0.6, 1.64, boxW, boxH, th.card, 0, null));
+    prims.push({ t: 'image', x: r3(ix), y: r3(iy), w: r3(w), h: r3(h), src: im.dataUrl || '', alt: im.name || '첨부 사진' });
+    if (text) {
+      prims.push(T(8.72, 1.64, 4.013, boxH, [
+        P(slide.insightTitle || '사진 설명', 10, th.accent, { bold: true, spc: 80, after: 9 }),
+        para([run(text, 12, th.ink)], { line: 1.4, edit: { path: 'caption' } })
+      ], { fill: th.insightFill, radius: 0.06, pad: 0.28 }));
+    }
+    return { bg: th.bg, prims: prims, layout: 'photo' };
   }
 
   /* ------------------------------------------------------ 마무리 액션 */
@@ -515,7 +595,7 @@
     prims.push(E(10.8, 4.55, 2.4, 2.4, mix(th.coverBg, th.coverInk, 0.055), null));
     prims.push(T(0.9, 0.72, 6.0, 0.3, [P(cut(slide.eyebrow || 'NEXT STEP', 40), 10, th.coverMuted, { bold: true, spc: 90 })]));
     var ts = titleSize(slide.title || '', 9.3, 1.5, 34, 22);
-    prims.push(T(0.9, 1.22, 9.3, 1.5, [para([run(slide.title || '', ts, th.coverInk, { bold: true, font: 'head' })], { line: 1.06, edit: { path: 'title' } })]));
+    prims.push(T(0.9, 1.22, 9.3, 1.5, [para([run(slide.title || '', ts, th.coverInk, { bold: true, font: 'head' })], { line: 1.06, edit: { path: 'title' } })], { isTitle: true }));
     if (slide.subtitle) prims.push(T(0.9, 2.82, 9.3, 0.72, [para([run(slide.subtitle, 13.5, th.coverMuted)], { line: 1.36, edit: { path: 'subtitle' } })]));
     var actions = (slide.actions || slide.cards || []).slice(0, 4);
     var n = Math.max(1, actions.length);
@@ -528,18 +608,18 @@
         para([run(a.title || '', n >= 4 ? 12.5 : 14, th.coverInk, { bold: true, font: 'head' })], { after: 5, line: 1.14, edit: { path: 'actions.' + i + '.title' } }),
         para([run(a.body || '', 9, th.coverMuted)], { line: 1.3, edit: { path: 'actions.' + i + '.body' } })
       ];
-      prims.push(T(x, 3.78, w, 1.95, ps, { fill: th.coverSoft, radius: 0.06, pad: 0.22 }));
+      prims.push(T(x, 3.78, w, 1.95, ps, { fill: th.coverSoft, radius: 0.06, pad: 0.22, grow: 'actions' }));
     });
     prims.push(R(0.9, 6.16, 11.533, 0.012, th.coverLine, 0));
     var meta = [deck.title, deck.date].filter(Boolean).join('  ·  ');
     prims.push(T(0.9, 6.32, 8.6, 0.3, [P(cut(meta, 84), 9, th.coverMuted)]));
-    prims.push(T(9.9, 6.32, 2.533, 0.3, [para([run('SnapDeck Studio', 9, th.coverMuted)], { align: 'r' })]));
+    if (deck.branding !== false) prims.push(T(9.9, 6.32, 2.533, 0.3, [para([run('SnapDeck Studio', 9, th.coverMuted)], { align: 'r' })]));
     return { bg: th.coverBg, prims: prims, layout: 'closing-action' };
   }
 
   var LAYOUTS = {
     cover: layoutCover, kpi: layoutKpi, cards: layoutCards,
-    chart: layoutChart, table: layoutTable, timeline: layoutTimeline, closing: layoutClosing
+    chart: layoutChart, table: layoutTable, timeline: layoutTimeline, photo: layoutPhoto, closing: layoutClosing
   };
 
   function layoutSlide(slide, deck, index, theme) {
@@ -550,6 +630,7 @@
     var fn = LAYOUTS[type] || layoutCards;
     var out = fn(slide, deck, page, total, th);
     /* 모든 텍스트 프리미티브에 넘침 방지 적용 */
+    growGroups(out.prims);
     out.prims.forEach(function (p) { if (p.t === 'text') ensureFit(p); });
     out.page = page;
     return out;
@@ -562,7 +643,7 @@
 
   function slideText(slide) {
     if (!slide) return '';
-    var parts = [slide.title, slide.subtitle, slide.eyebrow, slide.source, slide.insightTitle];
+    var parts = [slide.title, slide.subtitle, slide.eyebrow, slide.source, slide.insightTitle, slide.caption];
     (slide.kpis || []).forEach(function (k) { parts.push(k.label, k.value, k.unit, k.note); });
     (slide.bullets || []).forEach(function (b) { parts.push(b); });
     (slide.insights || []).forEach(function (b) { parts.push(b); });
@@ -639,7 +720,48 @@
   }
   function px(v) { return Math.round(v * PX * 100) / 100 + 'px'; }
 
-  function renderTextPrim(p, th, slideIndex, onEdit) {
+  function valueAt(slide, path) {
+    return String(path).split('.').reduce(function (o, k) { return o === undefined || o === null ? undefined : o[k]; }, slide);
+  }
+  /* 칸 하나를 편집 가능하게 만든다.
+     · 화면에는 '…'로 줄어 보여도, 누르면 원래 글 전체가 나온다 (줄어든 글이 저장되지 않게)
+     · 바뀐 것이 없으면 저장하지 않는다 · Enter 저장 · Esc 취소 */
+  function makeEditable(node, path, slide, onEdit) {
+    var shown = '', base = '', cancelled = false;
+    function read() { return String(node.textContent || '').replace(/\s+/g, ' ').trim(); }
+    node.setAttribute('data-edit', path);
+    node.setAttribute('contenteditable', 'true');
+    node.setAttribute('spellcheck', 'false');
+    node.setAttribute('tabindex', '0');
+    node.setAttribute('role', 'textbox');
+    node.classList.add('sd-editable');
+    node.addEventListener('focus', function () {
+      cancelled = false;
+      shown = node.textContent;
+      var full = valueAt(slide, path);
+      if (typeof full === 'string' && /…$/.test(shown.trim()) && full.trim() !== shown.trim()) node.textContent = full;
+      base = read();
+    });
+    node.addEventListener('blur', function () {
+      var now = read();
+      if (cancelled || now === base) { if (node.textContent !== shown && shown) node.textContent = shown; return; }
+      base = now;
+      onEdit(path, now);
+    });
+    node.addEventListener('keydown', function (ev) {
+      if (ev.isComposing) return;
+      if (ev.key === 'Enter') { ev.preventDefault(); node.blur(); }
+      if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); cancelled = true; node.blur(); }
+    });
+    node.addEventListener('paste', function (ev) {
+      var t = ev.clipboardData && ev.clipboardData.getData('text/plain');
+      if (t === undefined || t === null || !document.execCommand) return;
+      ev.preventDefault();
+      document.execCommand('insertText', false, t.replace(/\s+/g, ' '));
+    });
+  }
+
+  function renderTextPrim(p, th, slide, onEdit) {
     var d = el('div', 'sd-text');
     d.style.left = px(p.x); d.style.top = px(p.y); d.style.width = px(p.w); d.style.height = px(p.h);
     var pad = padOf(p);
@@ -656,7 +778,7 @@
       var lineH = String((pa.line || 1.22) * 1.2);
       var maxSize = 8;
       (pa.runs || []).forEach(function (r) { if ((r.size || 10) > maxSize) maxSize = r.size || 10; });
-      pd.style.textAlign = pa.align || 'l';
+      pd.style.textAlign = pa.align === 'ctr' ? 'center' : (pa.align === 'r' ? 'right' : 'left');
       pd.style.marginTop = (pa.before || 0) / 72 * PX + 'px';
       pd.style.marginBottom = (pa.after || 0) / 72 * PX + 'px';
       pd.style.fontSize = maxSize * (PX / 72) + 'px';
@@ -664,14 +786,6 @@
       pd.style.minHeight = maxSize * lineH * (PX / 72) + 'px';
       var editRuns = (pa.runs || []).filter(function (r) { return !r.marker; });
       var wholeEdit = !!(pa.edit && onEdit && editRuns.length > 1);
-      if (wholeEdit) {
-        pd.setAttribute('data-edit', pa.edit.path);
-        pd.setAttribute('contenteditable', 'true');
-        pd.setAttribute('spellcheck', 'false');
-        pd.classList.add('sd-editable');
-        pd.addEventListener('blur', function () { onEdit(pa.edit.path, pd.textContent.replace(/\s+/g, ' ').trim()); });
-        pd.addEventListener('keydown', function (ev) { if (ev.key === 'Enter') { ev.preventDefault(); pd.blur(); } });
-      }
       (pa.runs || []).forEach(function (r) {
         var sp = el('span');
         sp.textContent = r.text;
@@ -684,16 +798,11 @@
         if (r.spc) sp.style.letterSpacing = (r.spc / 100) * (PX / 72) + 'px';
         sp.style.whiteSpace = 'pre-wrap';
         if (pa.edit && onEdit && !wholeEdit && !r.marker && r.text !== '▪  ') {
-          sp.setAttribute('data-edit', pa.edit.path);
-          sp.setAttribute('contenteditable', 'true');
-          sp.setAttribute('spellcheck', 'false');
-          sp.setAttribute('tabindex', '0');
-          sp.classList.add('sd-editable');
-          sp.addEventListener('blur', function () { onEdit(pa.edit.path, sp.textContent.replace(/\s+/g, ' ').trim()); });
-          sp.addEventListener('keydown', function (ev) { if (ev.key === 'Enter') { ev.preventDefault(); sp.blur(); } });
+          makeEditable(sp, pa.edit.path, slide, onEdit);
         }
         pd.appendChild(sp);
       });
+      if (wholeEdit) makeEditable(pd, pa.edit.path, slide, onEdit);
       d.appendChild(pd);
     });
     return d;
@@ -773,7 +882,7 @@
     }
 
     var legendH = showLegend ? 24 : 0;
-    var ml = 52, mr = 14, mt = 12, mb = 30 + legendH;
+    var ml = type === 'bar' ? 76 : 58, mr = 14, mt = 18, mb = 30 + legendH;
     var pw = W - ml - mr, ph = H - mt - mb;
     var all = [];
     series.forEach(function (s) { (s.values || []).forEach(function (v) { var n = Number(v); if (isFinite(n)) all.push(n); }); });
@@ -789,14 +898,19 @@
       cats.forEach(function (c, i) {
         add('text', { x: ml - 8, y: mt + rowH * i + rowH / 2 + 4, 'text-anchor': 'end', 'font-size': 11, fill: soft }, cut(c, 8));
       });
-      var maxAbs = Math.max.apply(null, all.map(Math.abs).concat([1]));
+      /* 음수는 0선 왼쪽으로 그린다 */
+      var plotW = pw - 46, hasNeg = minV < 0;
+      var x0 = ml + (hasNeg ? 40 : 0), unitW = (plotW - (hasNeg ? 40 : 0)) / (maxV - minV);
+      var zeroX = x0 + (0 - minV) * unitW;
+      if (hasNeg) add('line', { x1: zeroX, y1: mt, x2: zeroX, y2: mt + ph, stroke: grid, 'stroke-width': 1 });
       series.forEach(function (s, si) {
         (s.values || []).forEach(function (v, i) {
           var n = Number(v) || 0;
-          var bw = Math.max(1, Math.abs(n) / maxAbs * (pw - 46));
+          var bw = Math.max(1, Math.abs(n) * unitW);
           var y = mt + rowH * i + (rowH - barH * nS) / 2 + si * barH;
-          add('rect', { x: ml, y: y, width: bw, height: barH - 2, rx: 2, fill: '#' + (s.color || pal[si % pal.length]) });
-          add('text', { x: ml + bw + 5, y: y + barH / 2 + 2, 'font-size': 11, fill: ink }, fmtNum(n));
+          var bx0 = n < 0 ? zeroX - bw : zeroX;
+          add('rect', { x: bx0, y: y, width: bw, height: barH - 2, rx: 2, fill: '#' + (s.color || pal[si % pal.length]) });
+          add('text', { x: n < 0 ? bx0 - 5 : bx0 + bw + 5, y: y + barH / 2 + 2, 'text-anchor': n < 0 ? 'end' : 'start', 'font-size': 11, fill: ink }, fmtNum(n));
         });
       });
     } else if (type === 'line') {
@@ -830,18 +944,18 @@
       var nC2 = cats.length, nS2 = series.length;
       var colW = pw / Math.max(1, nC2);
       var bw2 = Math.max(5, Math.min(36, (colW * 0.62) / nS2));
-      var baseY = mt + ph, topVal = Math.max(0, maxV);
+      var unitH = ph / (maxV - minV), baseY = mt + ph + minV * unitH;
       cats.forEach(function (c, i) {
         add('text', { x: ml + colW * i + colW / 2, y: mt + ph + 18, 'text-anchor': 'middle', 'font-size': 10.5, fill: soft }, cut(c, 9));
       });
       series.forEach(function (s, si) {
         (s.values || []).forEach(function (v, i) {
           var n = Number(v) || 0;
-          var bh = Math.max(1, Math.abs(n) / (topVal || 1) * ph);
+          var bh = Math.max(1, Math.abs(n) * unitH);
           var bx = ml + colW * i + colW / 2 - (bw2 * nS2) / 2 + si * bw2;
-          var by = baseY - bh;
+          var by = n < 0 ? baseY : baseY - bh;
           add('rect', { x: bx, y: by, width: bw2 - 2, height: bh, rx: 3, fill: '#' + (s.color || pal[si % pal.length]) });
-          if (nC2 * nS2 <= 12) add('text', { x: bx + (bw2 - 2) / 2, y: by - 5, 'text-anchor': 'middle', 'font-size': 10.5, 'font-weight': 700, fill: ink }, fmtNum(n));
+          if (nC2 * nS2 <= 12) add('text', { x: bx + (bw2 - 2) / 2, y: n < 0 ? by + bh + 12 : by - 5, 'text-anchor': 'middle', 'font-size': 10.5, 'font-weight': 700, fill: ink }, fmtNum(n));
         });
       });
     }
@@ -858,7 +972,7 @@
     return svg;
   }
 
-  function renderTablePrim(p, th, slideIndex, onEdit) {
+  function renderTablePrim(p, th, slide, onEdit) {
     var wrap = el('div', 'sd-table');
     wrap.style.left = px(p.x); wrap.style.top = px(p.y); wrap.style.width = px(p.w); wrap.style.height = px(p.h);
     wrap.style.boxSizing = 'border-box';
@@ -881,13 +995,13 @@
         var txt = row[ci] === undefined || row[ci] === null ? '' : String(row[ci]);
         var align = isHead ? (ci === 0 ? 'left' : (p.aligns && p.aligns[ci] ? p.aligns[ci] : 'center'))
           : (p.aligns && p.aligns[ci] ? p.aligns[ci] : (ci === 0 ? 'left' : 'center'));
-        cell.style.textAlign = align;
+        cell.style.textAlign = align === 'ctr' ? 'center' : (align === 'r' ? 'right' : (align === 'l' ? 'left' : align));
+        cell.style.lineHeight = '1.2';
         cell.style.fontSize = (isHead ? p.headSize : p.size) * (PX / 72) + 'px';
         cell.style.fontWeight = isHead ? '700' : (ci === 0 ? '700' : '400');
         cell.style.padding = '0 12px';
         cell.style.overflow = 'hidden';
-        cell.style.whiteSpace = 'nowrap';
-        cell.style.textOverflow = 'ellipsis';
+        cell.style.wordBreak = 'break-all';
         cell.style.background = '#' + (isHead ? p.headFill : (ri % 2 === 0 ? p.rowFill : p.altFill));
         cell.style.color = '#' + (isHead ? p.headInk : p.ink);
         cell.style.borderBottom = '1px solid #' + (isHead ? p.headFill : p.line);
@@ -896,21 +1010,10 @@
         span.textContent = txt;
         span.style.display = 'inline-block';
         span.style.maxWidth = '100%';
-        span.style.overflow = 'hidden';
-        span.style.textOverflow = 'ellipsis';
-        span.style.whiteSpace = 'nowrap';
-        span.style.verticalAlign = 'bottom';
+        span.style.verticalAlign = 'middle';
         if (onEdit) {
           var path = isHead ? ('table.headers.' + ci) : ('table.rows.' + (ri - 1) + '.' + ci);
-          span.setAttribute('data-edit', path);
-          span.setAttribute('contenteditable', 'true');
-          span.setAttribute('spellcheck', 'false');
-          span.classList.add('sd-editable');
-          span.addEventListener('blur', function (ev) {
-            var t = ev.target || this;
-            onEdit(t.getAttribute('data-edit'), String(t.textContent || '').replace(/\s+/g, ' ').trim());
-          });
-          span.addEventListener('keydown', function (ev) { if (ev.key === 'Enter') { ev.preventDefault(); (ev.target || this).blur(); } });
+          makeEditable(span, path, slide, onEdit);
         }
         cell.appendChild(span);
         tr.appendChild(cell);
@@ -953,9 +1056,16 @@
         if (p.line) e.style.border = '1px solid #' + p.line;
         root.appendChild(e);
       } else if (p.t === 'text') {
-        var td = renderTextPrim(p, th, index, opts.onEdit ? function (path, text) { opts.onEdit(index, path, text); } : null);
+        var td = renderTextPrim(p, th, slide, opts.onEdit ? function (path, text) { opts.onEdit(index, path, text); } : null);
         td.style.position = 'absolute';
         root.appendChild(td);
+      } else if (p.t === 'image') {
+        var im = el('img', 'sd-image');
+        im.alt = p.alt || '';
+        if (/^data:image\/(png|jpe?g);base64,/.test(p.src)) im.src = p.src;
+        im.style.position = 'absolute'; im.style.left = px(p.x); im.style.top = px(p.y);
+        im.style.width = px(p.w); im.style.height = px(p.h);
+        root.appendChild(im);
       } else if (p.t === 'chart') {
         var cw = el('div', 'sd-chart-wrap');
         cw.style.position = 'absolute'; cw.style.left = px(p.x); cw.style.top = px(p.y);
@@ -963,7 +1073,7 @@
         cw.appendChild(chartSvg(p, th));
         root.appendChild(cw);
       } else if (p.t === 'table') {
-        var tw = renderTablePrim(p, th, index, opts.onEdit ? function (path, text) { opts.onEdit(index, path, text); } : null);
+        var tw = renderTablePrim(p, th, slide, opts.onEdit ? function (path, text) { opts.onEdit(index, path, text); } : null);
         tw.style.position = 'absolute';
         root.appendChild(tw);
       }

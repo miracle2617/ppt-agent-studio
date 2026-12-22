@@ -1,11 +1,9 @@
 #!/usr/bin/env python3
 """SnapDeck Studio — 로컬 실행기
 
-  python3 python/app.py serve --port 8080
-  python3 python/app.py serve --port 8080      # GitHub Pages 와 같은 정적 앱을 로컬에서 연다
-  python3 python/app.py packs                  # 디자인 60팩 목록
+  python3 python/app.py --port 8080            # GitHub Pages 와 같은 정적 앱을 로컬에서 연다
 
-serve 는 저장소 루트를 그대로 서빙하므로 브라우저에서는 http://127.0.0.1:8080/ 이 앱이다.
+저장소 루트를 그대로 서빙하므로 브라우저에서는 http://127.0.0.1:8080/ 이 앱이다.
 같은 서버가 /api/search 를 열어 두므로, 브라우저 CORS 로는 닿지 않는 구글 뉴스까지
 검색해 문서에 넣는다. (앱은 X-Docauto-Search: 1 헤더를 보고 이 경로를 쓸지 정한다.)
 """
@@ -30,6 +28,8 @@ sys.path.insert(0, HERE)
 UA = 'ppt-agent-studio/1.0 (local search; +https://github.com/miracle2617/ppt-agent-studio)'
 CACHE = {}
 CACHE_TTL = 600
+CACHE_MAX = 200
+LANGS = ('ko', 'en')
 
 
 # --------------------------------------------------------------------- HTTP
@@ -200,6 +200,9 @@ def ddg(q: str):
 
 # -------------------------------------------------------------------- 검색
 def search(q: str, lang: str = 'ko'):
+    # lang 은 접속할 주소에 들어가므로 정해 둔 값만 쓴다
+    lang = lang if lang in LANGS else 'ko'
+    q = q[:200]
     key = (q, lang)
     now = time.time()
     hit = CACHE.get(key)
@@ -278,6 +281,9 @@ def search(q: str, lang: str = 'ko'):
         'stats': [],
         'providers': providers,
     }
+    if len(CACHE) >= CACHE_MAX:
+        for old in sorted(CACHE, key=lambda k: CACHE[k][0])[:CACHE_MAX // 4]:
+            CACHE.pop(old, None)
     CACHE[key] = (now, result)
     return result
 
@@ -300,7 +306,6 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         self.send_response(status)
         self.send_header('Content-Type', 'application/json; charset=utf-8')
         self.send_header('Content-Length', str(len(body)))
-        self.send_header('Access-Control-Allow-Origin', '*')
         self.end_headers()
         if self.command != 'HEAD':
             self.wfile.write(body)
@@ -322,7 +327,22 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if parsed.path == '/api/health':
             self._json({'ok': True, 'search': True})
             return
+        if self._hidden(parsed.path):
+            self.send_error(404)
+            return
         super().do_GET()
+
+    @staticmethod
+    def _hidden(path):
+        # .git 같은 숨김 폴더는 내보내지 않는다
+        parts = urllib.parse.unquote(path).replace('\\', '/').split('/')
+        return any(p.startswith('.') for p in parts if p)
+
+    def do_HEAD(self):
+        if self._hidden(urllib.parse.urlparse(self.path).path):
+            self.send_error(404)
+            return
+        super().do_HEAD()
 
 
 def serve(port: int = 8080, host: str = '127.0.0.1') -> None:
@@ -340,6 +360,8 @@ def serve(port: int = 8080, host: str = '127.0.0.1') -> None:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description='SnapDeck Studio 로컬 실행기 (정적 앱 + 뉴스/위키 검색 API)')
+    # 예전 안내문의 'serve' 를 붙여도 그대로 동작한다
+    ap.add_argument('command', nargs='?', choices=['serve'], help=argparse.SUPPRESS)
     ap.add_argument('--port', type=int, default=8080)
     ap.add_argument('--host', default='127.0.0.1')
     args = ap.parse_args()

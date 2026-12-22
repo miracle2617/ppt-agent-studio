@@ -32,12 +32,24 @@
   function s(v) { return String(v === null || v === undefined ? '' : v); }
   function trim(v) { return s(v).replace(/\s+/g, ' ').trim(); }
   function cut(t, n) { return SD.util.cut(t, n); }
+  function paren(t) { return t ? ' (' + t + ')' : ''; }
   function pad2(n) { return n < 10 ? '0' + n : '' + n; }
   function josa(word, withBatchim, without) {
     var last = String(word || '').slice(-1);
     var c = last.charCodeAt(0);
+    if (/[0-9]/.test(last)) return /[013678]/.test(last) ? withBatchim : without;
+    if (/[a-z]/i.test(last)) return /[lmnr]/i.test(last) ? withBatchim : without;
     if (!(c >= 0xAC00 && c <= 0xD7A3)) return without;
     return ((c - 0xAC00) % 28) ? withBatchim : without;
+  }
+  /** 이름 + 조사. ga('애플') → '애플이' */
+  function ga(w) { return w + josa(w, '이', '가'); }
+  function wa(w) { return w + josa(w, '과', '와'); }
+  function ro(w) { var c = String(w).slice(-1); return w + (/[178]/.test(c) ? '로' : josa(w, '으로', '로')); }
+  function neun(w) { return w + josa(w, '은', '는'); }
+  /** '표'를 따로 쓴 경우만 참 — 발표·목표·대표·표지 같은 말에는 반응하지 않는다 */
+  function asksTable(t) {
+    return /테이블|비교표|정리표|도표|일람표/.test(t) || /(?:^|[^가-힣])표(?=$|[^가-힣]|로|를|도|가|와|랑|나|만|형|\s)(?!시|현|준|면)/.test(t);
   }
   function numOf(v) { return Number(String(v === null || v === undefined ? '' : v).replace(/,/g, '')); }
   function fmt(n, digits) {
@@ -46,7 +58,7 @@
     return Number(n).toLocaleString('ko-KR', { maximumFractionDigits: d });
   }
   function ratioTxt(a, b) {
-    if (!isFinite(a) || !isFinite(b) || b === 0) return '';
+    if (!isFinite(a) || !isFinite(b) || b <= 0 || a <= 0) return '';
     var r = a / b;
     return (r >= 10 ? Math.round(r) : Math.round(r * 10) / 10) + '배';
   }
@@ -65,42 +77,65 @@
   }
 
   /* ----------------------------------------------------- 금액·수치 파서 */
+  /** 한국어 금액 → 숫자. '3조 2천억' · '3천5백억' · '-7.73조' · '1,200만' 을 모두 읽는다. 금액이 아니면 null */
+  function koAmount(str) {
+    var t = String(str || '').replace(/,/g, '').replace(/\s+/g, '');
+    var m = t.match(/([-−△]?)((?:[0-9]+(?:\.[0-9]+)?(?:천|백|십)?)+(?:조|억|만)(?:(?:[0-9]+(?:\.[0-9]+)?(?:천|백|십)?)+(?:억|만))*(?:[0-9]+(?![0-9.]*[%％년월]))?)/);
+    if (!m) return null;
+    var BIG = { '조': 1e12, '억': 1e8, '만': 1e4 }, SMALL = { '천': 1000, '백': 100, '십': 10 };
+    var total = 0, part = 0, re = /([0-9]+(?:\.[0-9]+)?)|(천|백|십)|(조|억|만)/g, x, last = null;
+    while ((x = re.exec(m[2]))) {
+      if (x[1]) { if (last !== null) part += last; last = Number(x[1]); }
+      else if (x[2]) { part += (last === null ? 1 : last) * SMALL[x[2]]; last = null; }
+      else { total += (part + (last === null ? 0 : last)) * BIG[x[3]]; part = 0; last = null; }
+    }
+    total += part + (last === null ? 0 : last);
+    return m[1] ? -total : total;
+  }
   function amountToJo(str) {
-    var t = String(str || '').replace(/,/g, '');
-    var m = t.match(/([0-9]+(?:\.[0-9]+)?)\s*조(?:\s*([0-9]+(?:\.[0-9]+)?)\s*(천|백)?\s*(억|만))?/);
-    if (m) {
-      var v = Number(m[1]);
-      if (m[2]) {
-        var e = Number(m[2]);
-        if (m[3] === '천') e = e * 0.1; else if (m[3] === '백') e = e * 0.01;
-        v += m[4] === '만' ? e * 0.0001 : e * 0.0001;
-      }
-      return v;
-    }
-    var m2 = t.match(/([0-9]+(?:\.[0-9]+)?)\s*(천|백)?\s*억/);
-    if (m2) {
-      var n = Number(m2[1]);
-      if (m2[2] === '천') n = n * 0.1; else if (m2[2] === '백') n = n * 0.01;
-      return n * 0.0001;
-    }
-    var m3 = t.match(/([0-9]+(?:\.[0-9]+)?)\s*만\s*원/);
-    if (m3) return Number(m3[1]) * 0.00000001;
-    return null;
+    var v = koAmount(str);
+    return v === null ? null : v / 1e12;
+  }
+  function currencyOf(t) {
+    var m = String(t || '').match(/(달러|엔화|엔(?![가-힣])|유로|위안|파운드)/);
+    return m ? (m[1] === '엔화' ? '엔' : m[1]) : '원';
+  }
+  /** 같은 기준값(base)·통화(cur)끼리만 비교할 수 있게 함께 돌려준다 */
+  function moneyValue(base, cur) {
+    var a = Math.abs(base);
+    var sc = a >= 1e12 ? [1e12, '조 '] : (a >= 1e8 ? [1e8, '억 '] : (a >= 1e4 ? [1e4, '만 '] : [1, '']));
+    return { n: Math.round(base / sc[0] * 100) / 100, unit: sc[1] + cur, kind: 'money', base: base, cur: cur, scale: sc[0] };
   }
   function numFromValue(str) {
     var t0 = trim(str);
     if (!t0) return null;
-    var pct = t0.match(/([0-9][0-9,.]*)\s*(%|％)/);
-    if (pct) return { n: numOf(pct[1]), unit: '%', kind: 'pct' };
-    if (/조/.test(t0)) { var v = amountToJo(t0); if (v !== null) return { n: Math.round(v * 100) / 100, unit: '조 원', kind: 'jo' }; }
-    if (/억/.test(t0)) { var v2 = amountToJo(t0); if (v2 !== null) return { n: Math.round(v2 * 10000 * 100) / 100, unit: '억 원', kind: 'eok' }; }
+    function mk(n, unit, kind) { return isFinite(n) ? { n: n, unit: unit, kind: kind, base: n, cur: unit } : null; }
+    var sign = /^[^0-9]*[-−△]\s*[0-9]/.test(t0) ? -1 : 1;
+    var pct = t0.match(/([0-9][0-9,.]*)\s*(%|％|퍼센트)/);
+    if (pct) return mk(sign * numOf(pct[1]), '%', 'pct');
+    /* '13만 명'처럼 돈이 아닌 큰 수 */
+    var cntBig = t0.match(/[0-9천백십조억만,.\s]*(?:조|억|만)\s*[0-9천백십,.]*\s*(명|개|건|대|톤|곳)(?![가-힣])/);
+    if (cntBig) { var cv = koAmount(t0); if (cv !== null) return mk(cv, cntBig[1], 'count'); }
+    if (/[0-9천백십]\s*(조|억|만)/.test(t0)) { var v = koAmount(t0); if (v !== null) return moneyValue(v, currencyOf(t0)); }
+    var won = t0.match(/([0-9][0-9,.]*)\s*(원|달러|유로|위안|엔(?![가-힣]))/);
+    if (won) return moneyValue(sign * numOf(won[1]), currencyOf(won[0]));
     var cnt = t0.match(/([0-9][0-9,.]*)\s*(명|개|건|대|톤|배|포인트|곳)/);
-    if (cnt) return { n: numOf(cnt[1]), unit: cnt[2], kind: 'count' };
+    if (cnt) return mk(sign * numOf(cnt[1]), cnt[2], 'count');
     var yr = t0.match(/^(\d{4})\s*년/);
-    if (yr) return { n: Number(yr[1]), unit: '년', kind: 'year' };
-    var only = t0.match(/^([0-9][0-9,.]*)$/);
-    if (only) return { n: numOf(only[1]), unit: '', kind: 'count' };
+    if (yr) return mk(Number(yr[1]), '년', 'year');
+    var only = t0.match(/^[-−△]?\s*([0-9][0-9,.]*)$/);
+    if (only) return mk(sign * numOf(only[1]), '', 'count');
     return null;
+  }
+  /** 두 값을 같은 단위로 맞춘다. 통화·단위가 다르면 null (비교하지 않는다) */
+  function alignPair(a, b) {
+    if (!a || !b || a.kind === 'year' || b.kind === 'year') return null;
+    if (a.kind !== b.kind || a.cur !== b.cur) return null;
+    if (a.kind !== 'money') return [a, b];
+    var big = Math.abs(a.base) >= Math.abs(b.base) ? a : b;
+    return [a, b].map(function (v) {
+      return { n: Math.round(v.base / big.scale * 100) / 100, unit: big.unit, kind: 'money', base: v.base, cur: v.cur, scale: big.scale };
+    });
   }
   /** KPI 표시용: "333.61조 원" → {value:"333.61조", unit:"원"} */
   function splitQty(str) {
@@ -144,17 +179,24 @@
     return t || trim(raw).slice(0, 40);
   }
 
+  var KO_NUM = { '한': 1, '두': 2, '세': 3, '네': 4, '다섯': 5, '여섯': 6, '일곱': 7, '여덟': 8, '아홉': 9, '열': 10 };
+  var MIN_SLIDES = 3, MAX_SLIDES = 30;
+  /** 사용자가 적은 장수 그대로 (없으면 0) */
+  function requestedCount(raw) {
+    var m = raw.match(/(\d+)\s*(?:장|페이지|슬라이드|컷)(?!점)/) || raw.match(/(?:총|약|딱)\s*(\d+)\s*(?:$|[.,\n])/);
+    if (m) return parseInt(m[1], 10);
+    var k = raw.match(/(?:^|\s)(한|두|세|네|다섯|여섯|일곱|여덟|아홉|열)\s*(?:장|페이지)(?![가-힣]*점)/);
+    return k ? KO_NUM[k[1]] : 0;
+  }
   function parseSlideCount(raw) {
-    var m = raw.match(/(\d+)\s*(?:장|페이지|슬라이드|컷)/);
-    var m2 = raw.match(/(?:총|약|딱)\s*(\d+)/);
-    var n = m ? parseInt(m[1], 10) : (m2 ? parseInt(m2[1], 10) : 0);
+    var n = requestedCount(raw);
     if (!n) return 9;
-    return Math.max(5, Math.min(16, n));
+    return Math.max(MIN_SLIDES, Math.min(MAX_SLIDES, n));
   }
 
   function detectIntent(raw, topic, compare) {
     var t = raw;
-    if (compare.length >= 2 || /비교|차이|경쟁|대비/.test(t)) return { id: 'compare', label: '비교 분석 보고' };
+    if (compare.length >= 2 || /비교|차이|경쟁/.test(t)) return { id: 'compare', label: '비교 분석 보고' };
     if (/성과|캠페인|마케팅|프로모션|출시|런칭|판촉/.test(t)) return { id: 'campaign', label: '캠페인·성과 보고' };
     if (/투자|ir\b|실적|재무|기업\s*가치|밸류|배당/.test(t.toLowerCase())) return { id: 'invest', label: '투자·실적 보고' };
     if (/시장|산업|동향|트렌드|추세|전망|현황/.test(t)) return { id: 'market', label: '시장·산업 동향 보고' };
@@ -237,7 +279,7 @@
 
   function detectTheme(raw) {
     if (/버건디|와인|버건드/.test(raw)) return 'burgundy';
-    if (/딥\s*네이비|네이비|ir\b/i.test(raw)) return 'navy';
+    if (/딥\s*네이비|네이비|\bir\b/i.test(raw)) return 'navy';
     if (/에메랄드|그린/.test(raw)) return 'emerald';
     if (/코발트|블루/.test(raw)) return 'cobalt';
     if (/오커|브라운|따뜻한/.test(raw)) return 'ochre';
@@ -269,12 +311,12 @@
     if (compare.length >= 2 && !/vs|VS/.test(title)) title = compare.join(' vs ') + ' 비교';
     if (purpose.id === 'compare' && compare.length >= 2 && /비교\s*$/.test(title)) title = title.replace(/\s*비교\s*$/, '') + ' 비교';
     return {
-      raw: raw, topic: topic, title: title, compare: compare, slideCount: slideCount,
+      raw: raw, topic: topic, title: title, compare: compare, slideCount: slideCount, requestedCount: requestedCount(raw),
       purpose: purpose, audience: audience, tone: tone, year: year,
       mustInclude: mustInclude, outline: outline, conditions: conditions,
       themeHint: detectTheme(raw),
       wantsChart: /차트|그래프|시각화/.test(raw),
-      wantsTable: /표|테이블|비교표|정리표/.test(raw),
+      wantsTable: asksTable(raw),
       wantsTimeline: /일정|로드맵|타임라인|단계별|추진\s*계획/.test(raw)
     };
   }
@@ -288,7 +330,7 @@
 
   /* 웹검색용 안전 제목 — '성과/결과/효과'의 '과'에서 검색어가 갈리지 않게 뺀다 */
   function searchSafeTitle(topic) {
-    return trim(topic.replace(/(성과|결과|효과)\b/g, ' ').replace(/\s+/g, ' ')) || trim(topic);
+    return trim(topic.replace(/(성과|결과|효과)(?=\s|$)/g, ' ').replace(/\s+/g, ' ')) || trim(topic);
   }
   function brandOf(specOrTopic) {
     var t = typeof specOrTopic === 'string' ? specOrTopic : ((specOrTopic && specOrTopic.topic) || '');
@@ -353,12 +395,27 @@
 
   /* --------------------------------------------------- 첨부 파일 분석 */
   function parseCellNum(v) {
-    var t = String(v === null || v === undefined ? '' : v).trim().replace(/[₩$원,%％\s]/g, '').replace(/,/g, '').replace(/[()]/g, '');
-    if (!t || !/^-?[0-9]+(\.[0-9]+)?$/.test(t)) return null;
+    var t = String(v === null || v === undefined ? '' : v).trim().replace(/[₩$원,%％\s]/g, '');
+    /* 회계 표기: (1,234) · △1,234 · −1,234 는 음수다 */
+    var neg = /^\(.+\)$/.test(t) || /^[△−-]/.test(t);
+    t = t.replace(/[()△−]/g, '').replace(/^[-+]/, '');
+    if (!t || !/^[0-9]+(\.[0-9]+)?$/.test(t)) return null;
     var n = Number(t);
-    return isFinite(n) ? n : null;
+    return isFinite(n) ? (neg ? -n : n) : null;
   }
   var MONTH_RE = /^(\d{1,2}월|월|\d{1,2}분기|Q[1-4]|20\d\d년?|\d{4}[-.\/]\d{1,2})/i;
+
+  var TOTAL_ROW_RE = /^(합계|총계|소계|총합|누계|계|평균|total|sum|average|subtotal|grandtotal)$/i;
+  /* 더하면 안 되는 열: 연도·번호·코드 */
+  var ID_COL_RE = /^(연도|년도|년|번호|순번|no\.?|id|코드|.*(?:코드|번호)|사번|학번)$/i;
+  /* 합계 대신 평균으로 봐야 하는 열: 비율·점수·단가 */
+  var RATE_COL_RE = /(률|율|비중|점수|평점|평균|단가|%|％|온도)\s*(?:\(.*\))?$/;
+  /** 줄 하나가 기간(월·분기·연도)인 표인지 */
+  function isPeriod(v) { return /^(\d{1,2}월|\d{1,2}분기|Q[1-4]|(?:19|20)\d\d년?(?:\s*\d{1,2}(?:월|분기))?|(?:19|20)\d\d[-.\/]\d{1,2}(?:[-.\/]\d{1,2})?)$/i.test(trim(v)); }
+  function bestTable(att) {
+    var list = (att && att.tables) || [];
+    return list.filter(function (t) { return !!t.summary; })[0] || list[0] || null;
+  }
 
   function analyzeAttachments(parsed) {
     var out = { files: [], tables: [], docs: [], images: [], stats: [], bullets: [], hasContent: false };
@@ -368,21 +425,30 @@
       if (img) out.images.push({ name: img.name, width: img.width, height: img.height, dataUrl: img.dataUrl });
     });
     (parsed.tables || []).forEach(function (t, idx) {
-      var headers = (t.headers || []).map(function (h) { return trim(h) || ('열' + (idx + 1)); });
+      var headers = (t.headers || []).map(function (h, hi) { return trim(h) || ('열' + (hi + 1)); });
       var rows = (t.rows || []).filter(function (r) { return r && r.some(function (c) { return trim(c) !== ''; }); })
         .map(function (r) { return r.map(function (c) { return trim(c); }); });
+      /* '합계·평균' 줄이 섞여 있으면 두 번 더해진다 → 집계에서 뺀다 */
+      var before = rows.length;
+      var dataRows = rows.filter(function (r) {
+        var firstText = r.filter(function (c) { return c !== '' && parseCellNum(c) === null; })[0] || '';
+        return !TOTAL_ROW_RE.test(firstText.replace(/\s+/g, ''));
+      });
+      if (dataRows.length) rows = dataRows;
+      if (rows.length < before) out.bullets.push((t.source || t.name || '표') + '의 합계·평균 줄 ' + (before - rows.length) + '개는 중복 계산을 막으려고 집계에서 제외했다');
       if (headers.length < 2 || rows.length < 1) return;
       var numCols = [];
       headers.forEach(function (h, ci) {
         var vals = rows.map(function (r) { return parseCellNum(r[ci]); });
         var ok = vals.filter(function (v) { return v !== null; });
-        if (vals.length && ok.length >= Math.max(2, Math.ceil(vals.length * 0.6))) numCols.push({ ci: ci, name: h, values: vals });
+        if (!ID_COL_RE.test(h) && vals.length && ok.length >= Math.max(Math.min(2, vals.length), Math.ceil(vals.length * 0.6))) numCols.push({ ci: ci, name: h, values: vals });
       });
       var catCol = 0;
       for (var ci = 0; ci < headers.length; ci++) {
-        if (!numCols.some(function (n) { return n.ci === ci; })) { catCol = ci; break; }
+        if (!numCols.some(function (n) { return n.ci === ci; }) && !(ID_COL_RE.test(headers[ci]) && !rows.every(function (r) { return isPeriod(r[ci]); }) && ci < headers.length - 1)) { catCol = ci; break; }
       }
       var tbl = { index: idx, name: t.name, source: t.source || String(t.name || '').split(' · ')[0], sheet: t.sheet || '', headers: headers, rows: rows, numCols: numCols, catCol: catCol, catName: headers[catCol] || '구분' };
+      tbl.timeRows = rows.length >= 3 && rows.filter(function (r) { return isPeriod(r[catCol]); }).length >= Math.ceil(rows.length * 0.8);
       /* 월/분기 열 이름이 있으면 시계열 추이 + 행별 합계 컬럼을 만든다 */
       var monthCols = numCols.filter(function (n) { return MONTH_RE.test(n.name); });
       if (monthCols.length >= 3) {
@@ -390,11 +456,11 @@
         tbl.trend = {
           cats: monthCols.map(function (n) { return n.name.replace(/\s*실적$|매출$/,''); }),
           values: monthCols.map(function (n) { return n.values.reduce(function (a, v) { return a + (v || 0); }, 0); }),
-          label: monthCols[0].name.replace(/\d{1,2}월.*/, '') || '월별 합계'
+          label: /분기|Q[1-4]/i.test(monthCols[0].name) ? '분기별' : (/^(19|20)\d\d년?$/.test(monthCols[0].name) ? '연도별' : '월별')
         };
-        var isHalf = monthCols.length >= 5 && monthCols.length <= 7 && /1월|01월/.test(monthCols[0].name);
+        var isHalf = monthCols.length === 6 && /^0?1월/.test(monthCols[0].name) && /^0?6월/.test(monthCols[5].name);
         var baseM = (String(t.name || '') + ' ' + String(t.source || '')).match(/(매출|판매|비용|생산|수출|이용|가입|실적)/);
-        var totalName = (isHalf ? '상반기 ' : (monthCols.length >= 12 ? '연간 ' : '')) + (baseM ? baseM[1] + ' ' : '') + '합계';
+        var totalName = (isHalf ? '상반기 ' : (monthCols.length === 12 && /^0?1월/.test(monthCols[0].name) ? '연간 ' : '')) + (baseM ? baseM[1] + ' ' : '') + '합계';
         var totalVals = rows.map(function (r, ri) {
           return monthCols.reduce(function (a, c) { return a + (c.values[ri] || 0); }, 0);
         });
@@ -414,6 +480,7 @@
       }
       if (primary) {
         tbl.primary = primary.ci;
+        var isRate = primary.ci >= 0 && (RATE_COL_RE.test(primary.name) || rows.filter(function (r) { return /[%％]\s*$/.test(r[primary.ci]); }).length > rows.length / 2);
         var vals = primary.values.filter(function (v) { return v !== null; });
         var sum = vals.reduce(function (a, b) { return a + b; }, 0);
         var avg = vals.length ? sum / vals.length : 0;
@@ -421,16 +488,18 @@
         var maxIdx = primary.values.indexOf(maxV), minIdx = primary.values.indexOf(minV);
         var catName = headers[catCol] || '구분';
         var rowName = function (i) { return (rows[i] && rows[i][catCol]) || ('행 ' + (i + 1)); };
-        tbl.summary = { sum: sum, avg: avg, max: maxV, min: minV, maxRow: rowName(maxIdx), minRow: rowName(minIdx), count: vals.length, primaryName: primary.name, catName: catName };
-        out.stats.push({ label: primary.name + (tbl.computedTotal ? '' : ' 합계'), value: fmt(sum, 0), note: tbl.source + ' · ' + catName + ' ' + vals.length + '개 합계' });
+        tbl.summary = { sum: sum, avg: avg, max: maxV, min: minV, maxRow: rowName(maxIdx), minRow: rowName(minIdx), count: vals.length, primaryName: primary.name, catName: catName, isRate: isRate };
+        if (!isRate) out.stats.push({ label: primary.name + (tbl.computedTotal ? '' : ' 합계'), value: fmt(sum, 0), note: tbl.source + ' · ' + catName + ' ' + vals.length + '개 합계' });
         out.stats.push({ label: catName + '당 평균', value: fmt(avg, 1), note: primary.name + ' 기준 · ' + vals.length + '개 평균' });
         out.stats.push({ label: primary.name + ' 최고', value: fmt(maxV, 0), note: rowName(maxIdx) + ' · 최저 ' + rowName(minIdx) + ' (' + fmt(minV, 0) + ')' });
-        out.bullets.push(catName + ' 기준 ' + primary.name + ' 최고는 ' + rowName(maxIdx) + '(' + fmt(maxV, 0) + '), 최저는 ' + rowName(minIdx) + '(' + fmt(minV, 0) + ')');
-        if (minV > 0 && maxV > minV) out.bullets.push('최고-최저 격차는 ' + ratioTxt(maxV, minV) + ' — 상위 ' + rowName(maxIdx) + '의 실행 방식을 하위 ' + rowName(minIdx) + '에 적용할 필요가 있다');
+        out.bullets.push(catName + ' 기준 ' + primary.name + ' 최고는 ' + rowName(maxIdx) + '(' + fmt(maxV, isRate ? 1 : 0) + '), 최저는 ' + rowName(minIdx) + '(' + fmt(minV, isRate ? 1 : 0) + ')');
+        if (minV > 0 && maxV > minV) out.bullets.push('최고-최저 격차는 ' + ratioTxt(maxV, minV) + (tbl.timeRows ? ' — ' + rowName(minIdx) + '에 낮아진 원인을 확인한다' : ' — ' + rowName(maxIdx) + '의 방식 중 ' + rowName(minIdx) + '에 옮길 수 있는 것을 확인한다'));
       }
       out.tables.push(tbl);
     });
+    out.docSections = [];
     (parsed.docs || []).forEach(function (doc) {
+      docToSections(doc).forEach(function (x) { out.docSections.push(x); });
       var text = trim(doc.text || (doc.paragraphs || []).map(function (p) { return p.text || p; }).join(' '));
       var sentences = text.split(/(?<=[.!?。])\s+|\n+/).map(trim).filter(function (x) { return x.length >= 16 && x.length <= 220; });
       var numeric = sentences.filter(function (x) { return /[0-9][0-9,.]*\s*(%|％|조|억|만|원|달러|개|명|건|대|톤|배|포인트)/.test(x); });
@@ -444,9 +513,39 @@
     return out;
   }
 
+  /** 올린 문서를 소제목 단위 근거로 바꾼다 — 웹 자료와 같은 모양이라 카드·핵심 문장에 그대로 쓰인다 */
+  function docToSections(doc) {
+    var name = doc.name || '첨부 문서';
+    var groups = [], cur = null;
+    (doc.paragraphs || []).forEach(function (p) {
+      var t = trim(p.text || p);
+      if (!t) return;
+      var isHead = !!p.level && t.length <= 60;
+      if (isHead) { cur = { heading: t, sents: [] }; groups.push(cur); return; }
+      if (!cur) { cur = { heading: '', sents: [] }; groups.push(cur); }
+      t.split(/(?<=[.!?。])\s+/).forEach(function (sent) { sent = trim(sent); if (sent.length >= 6) cur.sents.push(sent); });
+    });
+    groups = groups.filter(function (g) { return g.sents.length; });
+    /* 소제목이 없는 글은 세 문장씩 묶는다 */
+    if (groups.length === 1 && groups[0].sents.length > 3) {
+      var all = groups[0].sents, h = groups[0].heading; groups = [];
+      for (var i = 0; i < all.length && groups.length < 24; i += 3) groups.push({ heading: i === 0 ? h : '', sents: all.slice(i, i + 3) });
+    }
+    return groups.slice(0, 24).map(function (g) {
+      var hasNum = g.sents.some(function (x) { return /[0-9]/.test(x); });
+      return {
+        heading: cut(g.heading || g.sents[0], 28), lead: cut(g.sents.slice(0, 3).join(' '), 190),
+        bullets: g.sents.slice(3, 6).map(function (x) { return cut(x, 150); }),
+        page: name, url: '', provider: '첨부 ' + cut(name, 24), hasNumber: hasNum, fromDoc: true
+      };
+    });
+  }
+
   async function visionDescribe(img, key) {
+    var ctrl = new AbortController();
+    var timer = setTimeout(function () { ctrl.abort(); }, 30000);
     var res = await fetch('https://api.openai.com/v1/chat/completions', {
-      method: 'POST',
+      method: 'POST', signal: ctrl.signal,
       headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + key },
       body: JSON.stringify({
         model: 'gpt-4o-mini',
@@ -459,8 +558,9 @@
         }]
       })
     });
-    if (!res.ok) throw new Error('HTTP ' + res.status);
+    if (!res.ok) { clearTimeout(timer); throw new Error('HTTP ' + res.status); }
     var d = await res.json();
+    clearTimeout(timer);
     return trim(((d.choices && d.choices[0] && d.choices[0].message && d.choices[0].message.content) || ''));
   }
 
@@ -477,8 +577,9 @@
     /* 첨부를 먼저 읽어, 첨부 수치만으로 충분한 요청인지 판단한다 */
     var attPre = analyzeAttachments(attachmentsParsed);
     var hasNumericAtt = attPre.tables.some(function (t) { return !!t.summary; });
+    var hasDocAtt = !!(attPre.docSections && attPre.docSections.length);
     var wantsResearch = /(시장|산업|동향|전망|트렌드|비교|경쟁|기업|브랜드|조사|검색|최신|뉴스)/.test(spec.raw);
-    var doWeb = opts.useWeb !== false && ATC.websearch && (!hasNumericAtt || wantsResearch);
+    var doWeb = opts.useWeb !== false && ATC.websearch && (!(hasNumericAtt || hasDocAtt) || wantsResearch);
 
     /* ---- 웹검색 ---- */
     var web = null;
@@ -528,6 +629,8 @@
       }
     } else if (opts.useWeb === false) {
       log('웹검색 건너뜀 (설정 꺼짐) — 첨부 파일과 요청 프레임만 사용합니다.');
+    } else if (hasDocAtt && !hasNumericAtt) {
+      log('첨부 문서 내용으로 만들기 — 공개 웹검색은 생략합니다. (시장·동향·비교 등을 요청하면 함께 찾습니다)');
     } else if (hasNumericAtt) {
       log('첨부 자료의 실제 수치가 충분해 공개 웹검색은 생략 — 첨부 집계값만 사용합니다.');
     }
@@ -543,6 +646,7 @@
         log('표 ' + att.tables.length + '개 추출 — ' + att.tables.map(function (t) { return t.headers.length + '열×' + t.rows.length + '행'; }).join(', '));
       }
       att.bullets.forEach(function (b) { log('  · ' + b); });
+      if (hasDocAtt) log('첨부 문서에서 근거 문단 ' + att.docSections.length + '개를 뽑았습니다', 'ok');
       if (att.stats.length) log('첨부에서 실제 수치 ' + att.stats.length + '건 확보 (합계·평균·최고 등 계산값)', 'ok');
     }
     if (att.images.length) {
@@ -563,11 +667,17 @@
     }
 
     /* ---- 수치·출처 정리 ---- */
+    /* World Bank 지표도 근거로 쓴다 (찾아 놓고 버려지던 자료) */
+    if (web && spec.purpose.id === 'market' && (web.stats || []).length) {
+      web.figures = (web.figures || []).concat(web.stats.map(function (x) {
+        return { label: x.label + (x.year ? ' (' + x.year + ')' : '') + ' — ' + x.value, value: x.value, source: x.source, url: x.url, provider: x.source || 'World Bank' };
+      }));
+    }
     var figures = ((web && web.figures) || []).slice();
     var sources = sourcesOf(web, att);
     var gaps = [];
     var numericFigures = figures.filter(function (f) { return numFromValue(f.value) !== null; });
-    if (opts.useWeb !== false && web && web.attempted && !numericFigures.length && !att.stats.length) {
+    if (opts.useWeb !== false && web && web.attempted && !numericFigures.length && !att.stats.length && !hasDocAtt) {
       gaps.push('검색 결과에서 확인된 수치 0건 — 수치를 지어내지 않고 정성 근거와 프레임으로 작성');
     }
     if (spec.purpose.id === 'campaign' && !hasNumericAtt && !/(캠페인|신메뉴).{0,12}(성과|매출|판매|전환)/.test(figures.map(function (f) { return f.label; }).join(' '))) {
@@ -581,7 +691,7 @@
       topic: spec.topic, keywords: keywords, queries: web ? web.queries : [],
       web: web, compare: web ? web.compare : null, targets: web ? web.targets : [],
       entityTitles: entityTitles,
-      figures: figures, sections: (web && web.sections) || [], items: (web && web.items) || [],
+      figures: figures, sections: (att.docSections || []).concat((web && web.sections) || []), items: (web && web.items) || [],
       attachments: att, stats: att.stats, sources: sources, gaps: gaps, tookMs: ms
     };
     emit('agent-done', {
@@ -808,18 +918,27 @@
     }
     function nv(metric, ti) {
       var r = metricRow(metric); if (!r) return null;
-      return numFromValue(r.values[ti]);
+      /* 단위(조/억)를 맞추고, 통화가 다르면(원 vs 달러) 비교하지 않는다 */
+      var p = alignPair(numFromValue(r.values[0]), numFromValue(r.values[1]));
+      return p ? p[ti] : null;
     }
     var rev = [nv('매출', 0), nv('매출', 1)], op = [nv('영업이익', 0), nv('영업이익', 1)], net = [nv('순이익', 0), nv('순이익', 1)];
     var emp = [nv('직원 수', 0), nv('직원 수', 1)];
     var margins = null;
-    if (rev[0] && rev[1] && op[0] && op[1] && rev[0].unit === rev[1].unit && op[0].unit === op[1].unit && rev[0].n > 0 && rev[1].n > 0) {
+    if (rev[0] && rev[1] && op[0] && op[1] && rev[0].cur === op[0].cur && rev[1].cur === op[1].cur && rev[0].base > 0 && rev[1].base > 0) {
       margins = {
-        op: [op[0].n / rev[0].n * 100, op[1].n / rev[1].n * 100],
-        net: net[0] && net[1] && net[0].unit === rev[0].unit && net[1].unit === rev[1].unit ? [net[0].n / rev[0].n * 100, net[1].n / rev[1].n * 100] : null
+        op: [op[0].base / rev[0].base * 100, op[1].base / rev[1].base * 100],
+        net: net[0] && net[1] && net[0].cur === rev[0].cur && net[1].cur === rev[1].cur ? [net[0].base / rev[0].base * 100, net[1].base / rev[1].base * 100] : null
       };
     }
-    return { targets: targets, rows: rows, metricRow: metricRow, nv: nv, rev: rev, op: op, net: net, emp: emp, margins: margins, year: (rows[0].from && (rows[0].from[0].match(/(20\d\d)/) || [])[1]) || '' };
+    /* 실제 자료에 적힌 기준 연도만 쓴다 (없으면 '연도 미표기') */
+    var years = [];
+    rows.forEach(function (r) {
+      (r.from || []).forEach(function (x) { var y = (String(x).match(/\((20\d\d)\)/) || [])[1]; if (y && years.indexOf(y) < 0) years.push(y); });
+    });
+    years.sort();
+    var yearText = !years.length ? '연도 미표기' : (years.length === 1 ? years[0] + '년' : years[0] + '~' + years[years.length - 1] + '년');
+    return { years: years, yearText: yearText, targets: targets, rows: rows, metricRow: metricRow, nv: nv, rev: rev, op: op, net: net, emp: emp, margins: margins, year: (rows[0].from && (rows[0].from[0].match(/(20\d\d)/) || [])[1]) || '' };
   }
 
   /* ---------------------------------------------------- 시계열 스캔(매장 수 등) */
@@ -876,7 +995,7 @@
       if (an.margins.net) series.push({ name: '순이익률', values: an.margins.net.map(function (v) { return Math.round(v * 10) / 10; }) });
       return {
         type: 'col', cats: names, series: series, numFmt: '0.0"%"',
-        unitNote: '단위: % · 계산: 이익 ÷ 매출 (2025, Wikidata)',
+        unitNote: '단위: % · 계산: 이익 ÷ 매출 (' + an.yearText + ', Wikidata)',
         title: '수익성 비교 — 영업이익률과 순이익률',
         callout: { value: Math.round(Math.max.apply(null, an.margins.op) * 10) / 10 + '%', label: '최고 영업이익률 · ' + names[an.margins.op[0] >= an.margins.op[1] ? 0 : 1] + ' (계산)' }
       };
@@ -885,15 +1004,20 @@
     var picks = [];
     ['매출', '영업이익', '순이익'].forEach(function (mt) {
       var r = an.metricRow(mt); if (!r) return;
-      var v0 = numFromValue(r.values[0]), v1 = numFromValue(r.values[1]);
-      if (v0 && v1 && v0.unit === v1.unit) picks.push({ metric: mt, unit: v0.unit, values: [v0.n, v1.n] });
+      var p = alignPair(numFromValue(r.values[0]), numFromValue(r.values[1]));
+      if (p) picks.push({ metric: mt, unit: p[0].unit, pair: p, values: [p[0].n, p[1].n] });
     });
+    /* 매출은 조, 이익은 억이면 큰 단위로 통일해 한 그래프에 넣는다 */
+    if (picks.length > 1 && picks.every(function (p) { return p.pair[0].kind === 'money' && p.pair[0].cur === picks[0].pair[0].cur; })) {
+      var top = picks.map(function (p) { return p.pair[0]; }).sort(function (a, b) { return b.scale - a.scale; })[0];
+      picks.forEach(function (p) { p.unit = top.unit; p.values = p.pair.map(function (v) { return Math.round(v.base / top.scale * 100) / 100; }); });
+    }
     if (picks.length < 2) {
       picks = [];
       an.rows.forEach(function (r) {
         if (['설립', '본사'].indexOf(r.metric) >= 0) return;
-        var v0 = numFromValue(r.values[0]), v1 = numFromValue(r.values[1]);
-        if (v0 && v1 && v0.unit === v1.unit && v0.kind !== 'year') picks.push({ metric: r.metric, unit: v0.unit, values: [v0.n, v1.n] });
+        var p = alignPair(numFromValue(r.values[0]), numFromValue(r.values[1]));
+        if (p) picks.push({ metric: r.metric, unit: p[0].unit, values: [p[0].n, p[1].n] });
       });
     }
     if (picks.length < 2) return null;
@@ -902,12 +1026,12 @@
     if (sameUnit.length < 2) return null;
     var cats = sameUnit.map(function (p) { return p.metric; });
     return {
-      type: 'col', cats: cats, numFmt: unit === '조 원' ? '#,##0.0' : '#,##0',
+      type: 'col', cats: cats, numFmt: /^조/.test(unit) ? '#,##0.0' : '#,##0',
       series: [
         { name: names[0], values: sameUnit.map(function (p) { return p.values[0]; }) },
         { name: names[1], values: sameUnit.map(function (p) { return p.values[1]; }) }
       ],
-      unitNote: '단위: ' + unit + ' · 출처: Wikidata (2025)',
+      unitNote: '단위: ' + unit + ' · 출처: Wikidata (' + an.yearText + ')',
       title: cats.join('·') + ' 비교 (' + names[0] + ' vs ' + names[1] + ')',
       callout: null
     };
@@ -937,7 +1061,7 @@
     });
     return {
       type: cats.length > 5 ? 'bar' : 'col', cats: cats, series: series, numFmt: '#,##0',
-      unitNote: '출처: 첨부 파일 ' + tbl.source + (tbl.sheet ? ' · ' + tbl.sheet : '') + ' · 상위 ' + cats.length + '개',
+      unitNote: '출처: 첨부 파일 ' + tbl.source + (tbl.sheet ? ' · ' + tbl.sheet : '') + (cats.length < tbl.rows.length ? ' · 상위 ' : ' · 전체 ') + cats.length + '개',
       title: (tbl.catName || '구분') + '별 ' + primary.name + ' 비교',
       callout: tbl.summary ? { value: fmt(tbl.summary.max, 0), label: '최고 ' + tbl.summary.primaryName + ' · ' + tbl.summary.maxRow } : null
     };
@@ -977,7 +1101,7 @@
     if (!best) return null;
     return {
       type: 'col', cats: best.list.map(function (x) { return x.name; }), series: [{ name: best.list[0].name, values: best.list.map(function (x) { return x.n; }) }],
-      numFmt: best.unit === '조 원' ? '#,##0.0' : '#,##0', unitNote: '단위: ' + best.unit + ' · 출처: Wikidata · ' + (best.list[0].provider || ''),
+      numFmt: /^조/.test(best.unit) ? '#,##0.0' : '#,##0', unitNote: '단위: ' + best.unit + ' · 출처: Wikidata · ' + (best.list[0].provider || ''),
       title: '확인된 공개 지표 (' + best.unit + ')', callout: null
     };
   }
@@ -990,7 +1114,7 @@
     return {
       type: 'line', cats: ser.cats, series: [{ name: '매장 수(개)', values: ser.values }], numFmt: '#,##0',
       unitNote: '단위: 개 · 출처: 위키백과 ' + brand + ' 문서 (연도별 매장 수)',
-      title: brand + ' 매장 수 추이 — 도달 기반이 넓어졌다',
+      title: brand + ' 매장 수 추이',
       callout: { value: fmt(ser.values[ser.values.length - 1], 0) + '개', label: ser.cats[ser.cats.length - 1] + ' 기준' + (growth ? ' · 첫 기록 대비 ' + growth : '') }
     };
   }
@@ -1034,7 +1158,7 @@
     var r = an.metricRow('설립'), hq = an.metricRow('본사'), emp = an.metricRow('직원 수');
     if (r && r.values[ti]) bits.push(r.values[ti] + ' 설립');
     if (hq && hq.values[ti]) bits.push(hq.values[ti] + ' 본사');
-    if (emp && emp.values[ti]) bits.push('직원 ' + emp.values[ti] + '명');
+    if (emp && emp.values[ti]) bits.push('직원 ' + String(emp.values[ti]).replace(/\s*명$/, '') + '명');
     var head = bits.join(' · ');
     /* 위키백과 섹션/리드에서 대상 언급 문장 */
     var lead = '';
@@ -1065,7 +1189,7 @@
         var tf = targetFacts(an, ti, research);
         var rev = an.metricRow('매출'), op = an.metricRow('영업이익');
         var body = [tf.head];
-        if (rev && op && rev.values[ti] && op.values[ti]) body.push('2025년 매출 ' + rev.values[ti] + ' · 영업이익 ' + op.values[ti]);
+        if (rev && op && rev.values[ti] && op.values[ti]) body.push((an.year ? an.year + '년 ' : '') + '매출 ' + rev.values[ti] + ' · 영업이익 ' + op.values[ti]);
         if (tf.lead) body.push(tf.lead);
         cards.push({
           tag: 'TARGET ' + pad2(ti + 1), title: t,
@@ -1098,9 +1222,9 @@
     var an = compareAnalysis(research);
     var sub = '';
     if (an) sub = an.targets.slice(0, 2).join(' vs ') + ' — 매출·영업이익·수익성·인력 핵심 지표 비교 (공개 자료·Wikidata 기준)';
-    else if (research.attachments && research.attachments.tables.length) sub = (research.attachments.files[0] ? research.attachments.files[0].name + ' 자료 분석 — ' : '') + spec.audience.label + ' 보고용 핵심 인사이트와 하반기 실행안';
+    else if (research.attachments && research.attachments.tables.length) sub = (research.attachments.files[0] ? research.attachments.files[0].name + ' 자료 분석 — ' : '') + spec.audience.label + ' 보고용 핵심 수치와 실행안';
     else if (spec.purpose.id === 'campaign') sub = '공개 자료와 측정 체계로 점검하는 ' + spec.title + ' — KPI 4단계와 4주 점검 로드맵';
-    else sub = spec.audience.label + '을 위한 ' + spec.purpose.label + (research.figures && research.figures.length ? ' — 공개 자료·출처 기반' : ' — 요청 지시 체크리스트 기반');
+    else sub = spec.audience.label + '을 위한 ' + spec.purpose.label + (research.figures && research.figures.length ? ' — 공개 자료·출처 기반' : ((research.attachments && (research.attachments.docSections || []).length) ? ' — 첨부 문서 기반' : ' — 보고 뼈대(수치는 확인 후 채움)'));
     var yr = spec.year || today().y;
     return { type: 'cover', eyebrow: yr + ' ' + spec.purpose.label, title: spec.title, subtitle: cut(sub, 84) };
   }
@@ -1111,7 +1235,8 @@
     ['매출', '영업이익'].forEach(function (mt) {
       var r = an.metricRow(mt);
       if (!r) return;
-      var v0 = numFromValue(r.values[0]), v1 = numFromValue(r.values[1]);
+      var pr = alignPair(numFromValue(r.values[0]), numFromValue(r.values[1]));
+      var v0 = pr && pr[0], v1 = pr && pr[1];
       var yr = (r.from && (r.from[0].match(/(20\d\d)/) || [])[1]) || '';
       an.targets.slice(0, 2).forEach(function (t, ti) {
         if (kpis.length >= 4) return;
@@ -1128,24 +1253,28 @@
     if (kpis.length < 3) return null;
     var bullets = [];
     var revR = an.metricRow('매출'), opR = an.metricRow('영업이익'), netR = an.metricRow('순이익'), empR = an.metricRow('직원 수');
-    if (revR && an.rev[0] && an.rev[1]) bullets.push('매출: ' + an.targets[0] + ' ' + revR.values[0] + ' vs ' + an.targets[1] + ' ' + revR.values[1] + ' — ' + ratioTxt(an.rev[0].n, an.rev[1].n) + ' 차이 (Wikidata)');
+    function hiLo(pair) { return pair[0] >= pair[1] ? [0, 1] : [1, 0]; }
+    function times(a, b) { var t = ratioTxt(a, b); return t && t !== '1배' ? t + ' ' : ''; }
+    if (revR && an.rev[0] && an.rev[1]) {
+      var rh = hiLo([an.rev[0].n, an.rev[1].n]);
+      bullets.push('매출: ' + an.targets[0] + ' ' + revR.values[0] + ' vs ' + an.targets[1] + ' ' + revR.values[1] + ' — ' + ga(an.targets[rh[0]]) + ' ' + times(an.rev[rh[0]].n, an.rev[rh[1]].n) + '크다 (Wikidata)');
+    } else if (revR) bullets.push('매출: ' + an.targets[0] + ' ' + revR.values[0] + ' vs ' + an.targets[1] + ' ' + revR.values[1] + ' — 통화·단위가 달라 배수는 계산하지 않았다');
     if (an.margins) {
-      var mi = an.margins.op[0] >= an.margins.op[1] ? 0 : 1;
-      bullets.push('영업이익률: ' + an.targets[0] + ' ' + fmt(an.margins.op[0], 1) + '% vs ' + an.targets[1] + ' ' + fmt(an.margins.op[1], 1) + '% — ' + an.targets[mi] + '가 ' + ratioTxt(Math.max(an.margins.op[0], an.margins.op[1]), Math.min(an.margins.op[0], an.margins.op[1])) + ' 높다 (계산)');
+      var mh = hiLo(an.margins.op);
+      bullets.push('영업이익률: ' + an.targets[0] + ' ' + fmt(an.margins.op[0], 1) + '% vs ' + an.targets[1] + ' ' + fmt(an.margins.op[1], 1) + '% — ' + ga(an.targets[mh[0]]) + ' ' + times(an.margins.op[mh[0]], an.margins.op[mh[1]]) + '높다 (계산)');
     }
-    if (netR && an.net[0] && an.net[1]) bullets.push('순이익: ' + netR.values[0] + ' vs ' + netR.values[1] + ' — 격차 ' + fmt(Math.abs(an.net[0].n - an.net[1].n), 2) + an.net[0].unit + '에 그쳤다');
-    else if (empR && an.emp[0] && an.emp[1]) bullets.push('직원 수: ' + empR.values[0] + ' vs ' + empR.values[1] + ' — ' + ratioTxt(an.emp[0].n, an.emp[1].n) + ' 차이');
-    if (bullets.length < 3) bullets.push('지표 기준일과 단위는 ' + (an.year || '2025') + '년 공시·Wikidata 기준으로 통일했다');
+    if (netR && an.net[0] && an.net[1]) bullets.push('순이익: ' + netR.values[0] + ' vs ' + netR.values[1] + ' — 격차 ' + fmt(Math.abs(an.net[0].n - an.net[1].n), 2) + an.net[0].unit);
+    else if (empR && an.emp[0] && an.emp[1]) { var eh = hiLo([an.emp[0].n, an.emp[1].n]); bullets.push('직원 수: ' + empR.values[0] + ' vs ' + empR.values[1] + ' — ' + ga(an.targets[eh[0]]) + ' ' + times(an.emp[eh[0]].n, an.emp[eh[1]].n) + '많다'); }
+    if (bullets.length < 3) bullets.push('기준 연도는 ' + an.yearText + ', 출처는 Wikidata다');
     var head = '';
     if (an.rev[0] && an.rev[1] && an.margins) {
-      var bigRev = an.rev[0].n >= an.rev[1].n ? an.targets[0] : an.targets[1];
-      var bigM = an.margins.op[0] >= an.margins.op[1] ? an.targets[0] : an.targets[1];
-      head = '매출은 ' + bigRev + '가 ' + ratioTxt(Math.max(an.rev[0].n, an.rev[1].n), Math.min(an.rev[0].n, an.rev[1].n)) + ', 영업이익률은 ' + bigM + '가 ' + ratioTxt(Math.max(an.margins.op[0], an.margins.op[1]), Math.min(an.margins.op[0], an.margins.op[1])) + ' 높다';
+      var hr = hiLo([an.rev[0].n, an.rev[1].n]), hm = hiLo(an.margins.op);
+      head = '매출은 ' + ga(an.targets[hr[0]]) + ' ' + times(an.rev[hr[0]].n, an.rev[hr[1]].n) + '크고, 영업이익률은 ' + ga(an.targets[hm[0]]) + ' ' + times(an.margins.op[hm[0]], an.margins.op[hm[1]]) + '높다';
     }
     return {
-      type: 'kpi', eyebrow: 'EXECUTIVE SUMMARY', title: cut(head || (an.targets[0] + '와 ' + an.targets[1] + '의 핵심 지표를 한 장으로 정리했다'), 46),
+      type: 'kpi', eyebrow: 'EXECUTIVE SUMMARY', title: cut(head || (wa(an.targets[0]) + ' ' + an.targets[1] + '의 핵심 지표를 한 장으로 정리했다'), 46),
       kpis: kpis.slice(0, 4), bullets: bullets.slice(0, 3), insightTitle: '핵심 메시지',
-      source: '출처: Wikidata (' + (an.year || '2025') + ') · 비율·이익률은 공개 수치로 직접 계산'
+      source: '출처: Wikidata (' + an.yearText + ') · 비율·이익률은 공개 수치로 직접 계산'
     };
   }
 
@@ -1160,15 +1289,16 @@
       att.tables.forEach(function (t) {
         if (!t.summary || kpis.length >= 4) return;
         var sm = t.summary;
-        kpis.push({ label: cut(t.computedTotal ? sm.primaryName : sm.primaryName + ' 합계', 24), value: fmt(sm.sum, 0), unit: '', note: t.source + ' · ' + sm.catName + ' ' + sm.count + '개 합계' });
+        if (!sm.isRate) kpis.push({ label: cut(t.computedTotal ? sm.primaryName : sm.primaryName + ' 합계', 24), value: fmt(sm.sum, 0), unit: '', note: t.source + ' · ' + sm.catName + ' ' + sm.count + '개 합계' });
         kpis.push({ label: cut(sm.catName + '당 평균', 24), value: fmt(sm.avg, 1), unit: '', note: sm.primaryName + ' 기준 · ' + sm.count + '개 평균' });
-        kpis.push({ label: cut(sm.primaryName + ' 최고', 24), value: fmt(sm.max, 0), unit: '', note: sm.maxRow + ' · 최저 ' + sm.minRow + ' (' + fmt(sm.min, 0) + ')' });
+        kpis.push({ label: cut(sm.primaryName + ' 최고', 24), value: smf(sm, sm.max), unit: '', note: sm.maxRow });
+        if (kpis.length < 4) kpis.push({ label: cut(sm.primaryName + ' 최저', 24), value: fmt(sm.min, sm.isRate ? 1 : 0), unit: '', note: sm.minRow });
         sources.push('출처: 첨부 파일 ' + t.source);
       });
       att.tables.forEach(function (t) {
         if (t.trend && t.trend.values && t.trend.values.length >= 2) {
           var first = t.trend.values[0], last = t.trend.values[t.trend.values.length - 1];
-          if (first > 0) bullets.push(t.trend.cats[0] + '→' + t.trend.cats[t.trend.cats.length - 1] + ' 합계가 ' + fmt(first, 0) + '→' + fmt(last, 0) + '로 ' + (last >= first ? fmt((last / first - 1) * 100, 1) + '% 증가' : fmt((1 - last / first) * 100, 1) + '% 감소') + ' (첨부 계산)');
+          if (first > 0) bullets.push(t.trend.cats[0] + '→' + t.trend.cats[t.trend.cats.length - 1] + ' 합계가 ' + fmt(first, 0) + '→' + ro(fmt(last, 0)) + ' ' + (last >= first ? fmt((last / first - 1) * 100, 1) + '% 증가' : fmt((1 - last / first) * 100, 1) + '% 감소') + ' (첨부 계산)');
         }
       });
       (att.bullets || []).slice(0, 3).forEach(function (b) { bullets.push(b); });
@@ -1181,9 +1311,9 @@
       /* 수치가 부족하면 KPI 서머리를 만들지 않는다 (지어내지 않음) */
       return null;
     }
-    var tbK = att && att.tables.filter(function (t) { return t.summary; })[0];
+    var tbK = bestTable(att); if (tbK && !tbK.summary) tbK = null;
     var kTitle = tbK ? (tbK.computedTotal
-      ? tbK.catName + '별 ' + tbK.summary.primaryName + ' 1위는 ' + tbK.summary.maxRow + ', 최하위는 ' + tbK.summary.minRow + ' — ' + ratioTxt(tbK.summary.max, tbK.summary.min) + ' 차이'
+      ? tbK.catName + '별 ' + tbK.summary.primaryName + ' 1위는 ' + tbK.summary.maxRow + ', 최하위는 ' + tbK.summary.minRow + gapTxt(tbK.summary)
       : tbK.summary.primaryName + ' 1위는 ' + tbK.summary.maxRow + ' — 평균 ' + fmt(tbK.summary.avg, 1))
       : (spec.title + ' 핵심 수치를 한 장에 정리했다');
     return {
@@ -1192,6 +1322,10 @@
       source: sources.join(' · ')
     };
   }
+
+  function gapTxt(sm) { var r = ratioTxt(sm.max, sm.min); return r ? ' — ' + r + ' 차이' : ''; }
+  /** 숫자 자리수: 비율·점수는 소수 첫째 자리까지 */
+  function smf(sm, v) { return fmt(v, sm.isRate ? 1 : 0); }
 
   function mkKpiFromWeb(spec, research, wk) {
     var bullets = keyStatements(research, spec, 3);
@@ -1215,7 +1349,7 @@
     var title = '';
     if (an) {
       var r0 = an.metricRow('매출');
-      title = r0 && an.rev[0] && an.rev[1] ? ('같은 반도체 기업이지만 규모와 수익 구조가 다르다 — ' + an.targets[0] + ' vs ' + an.targets[1]) : (an.targets[0] + '와 ' + an.targets[1] + '의 사업 개요');
+      title = r0 && an.rev[0] && an.rev[1] ? (an.targets[0] + ' vs ' + an.targets[1] + ' — 규모와 수익 구조를 나란히 본다') : (wa(an.targets[0]) + ' ' + an.targets[1] + '의 사업 개요');
     } else {
       title = (cards[0].title || '자료') + '부터 확인한다 — ' + (cards[1].title || '') + '까지 두 가지 축';
     }
@@ -1231,32 +1365,37 @@
       var vals = r.values.slice(0, 2);
       if (['매출', '영업이익', '순이익', '직원 수', '설립', '본사', '자산 총액'].indexOf(r.metric) < 0) return;
       var winner = '—';
-      var v0 = numFromValue(vals[0]), v1 = numFromValue(vals[1]);
+      var pr = alignPair(numFromValue(vals[0]), numFromValue(vals[1]));
+      var v0 = pr && pr[0], v1 = pr && pr[1];
       if (v0 && v1 && r.metric !== '설립' && r.metric !== '본사' && v0.kind !== 'year' && v1.kind !== 'year' && v0.n !== v1.n) {
-        winner = (v0.n > v1.n ? an.targets[0] : an.targets[1]) + ' (' + ratioTxt(Math.max(v0.n, v1.n), Math.min(v0.n, v1.n)) + ')';
+        winner = (v0.n > v1.n ? an.targets[0] : an.targets[1]) + paren(ratioTxt(Math.max(v0.n, v1.n), Math.min(v0.n, v1.n)));
       }
       rows.push([r.metric, vals[0] || '—', vals[1] || '—', winner]);
       seen[r.metric] = 1;
       /* 순이익 다음에 계산된 영업이익률 행 삽입 */
       if (r.metric === '순이익' && an.margins && !seen['영업이익률'] && rows.length < 6) {
-        rows.push(['영업이익률 (계산)', fmt(an.margins.op[0], 1) + '%', fmt(an.margins.op[1], 1) + '%', (an.margins.op[0] > an.margins.op[1] ? an.targets[0] : an.targets[1]) + ' (' + ratioTxt(Math.max(an.margins.op[0], an.margins.op[1]), Math.min(an.margins.op[0], an.margins.op[1])) + ')']);
+        rows.push(['영업이익률 (계산)', fmt(an.margins.op[0], 1) + '%', fmt(an.margins.op[1], 1) + '%', (an.margins.op[0] > an.margins.op[1] ? an.targets[0] : an.targets[1]) + paren(ratioTxt(Math.max(an.margins.op[0], an.margins.op[1]), Math.min(an.margins.op[0], an.margins.op[1])))]);
         seen['영업이익률'] = 1;
       }
     });
     if (rows.length < 2) return null;
     var insights = [];
-    if (an.rev[0] && an.rev[1]) insights.push('매출은 ' + an.targets[0] + '가 ' + ratioTxt(an.rev[0].n, an.rev[1].n) + ', 직원 수는 ' + (an.emp[0] && an.emp[1] ? ratioTxt(an.emp[0].n, an.emp[1].n) : '자료 없음') + ' 차이');
-    if (an.margins) insights.push('영업이익률은 ' + an.targets[an.margins.op[0] > an.margins.op[1] ? 0 : 1] + '가 ' + fmt(Math.max(an.margins.op[0], an.margins.op[1]), 1) + '%로 더 높다');
+    if (an.rev[0] && an.rev[1]) {
+      var rb = an.rev[0].n >= an.rev[1].n ? 0 : 1, rt = ratioTxt(an.rev[rb].n, an.rev[1 - rb].n), et = '';
+      if (an.emp[0] && an.emp[1]) et = ratioTxt(Math.max(an.emp[0].n, an.emp[1].n), Math.min(an.emp[0].n, an.emp[1].n));
+      insights.push('매출은 ' + ga(an.targets[rb]) + (rt ? ' ' + rt : '') + ' 크다' + (et ? ' · 직원 수는 ' + et + ' 차이' : ''));
+    }
+    if (an.margins) insights.push('영업이익률은 ' + ga(an.targets[an.margins.op[0] > an.margins.op[1] ? 0 : 1]) + ' ' + fmt(Math.max(an.margins.op[0], an.margins.op[1]), 1) + '%로 더 높다');
     var bigRev = an.rev[0] && an.rev[1] && an.rev[0].n >= an.rev[1].n ? an.targets[0] : an.targets[1];
     var bigM = an.margins && an.margins.op[0] >= an.margins.op[1] ? an.targets[0] : an.targets[1];
     var title = an.rev[0] && an.rev[1] && an.margins
-      ? (bigRev + '는 규모, ' + bigM + '는 수익성에서 앞선다 — 핵심 지표 ' + rows.length + '개 비교')
-      : (an.targets[0] + '와 ' + an.targets[1] + ' 핵심 지표 ' + rows.length + '개 비교');
+      ? (bigRev === bigM ? neun(bigRev) + ' 규모와 수익성 모두 앞선다 — 핵심 지표 ' + rows.length + '개 비교' : neun(bigRev) + ' 규모, ' + neun(bigM) + ' 수익성에서 앞선다 — 핵심 지표 ' + rows.length + '개 비교')
+      : (wa(an.targets[0]) + ' ' + an.targets[1] + ' 핵심 지표 ' + rows.length + '개 비교');
     return {
       type: 'table', eyebrow: 'COMPARISON TABLE', title: cut(title, 46),
-      table: { headers: ['지표', an.targets[0], an.targets[1], '우위'], rows: rows, weights: [1.35, 1.0, 1.0, 1.25], note: '출처: Wikidata · 비율·이익률은 공개 수치로 직접 계산 (' + (an.year || '2025') + '년 기준)' },
+      table: { headers: ['지표', an.targets[0], an.targets[1], '우위'], rows: rows, weights: [1.35, 1.0, 1.0, 1.25], note: '출처: Wikidata · 비율·이익률은 공개 수치로 직접 계산 (' + an.yearText + ')' },
       insights: insights, insightTitle: '해석',
-      source: '출처: Wikidata (' + an.year + ') — ' + an.targets.slice(0, 2).join(', ')
+      source: '출처: Wikidata (' + an.yearText + ') — ' + an.targets.slice(0, 2).join(', ')
     };
   }
 
@@ -1270,24 +1409,25 @@
     if (an) {
       if (which === 'margin' && an.margins) {
         var hi = an.margins.op[0] >= an.margins.op[1] ? 0 : 1, lo = 1 - hi;
-        insights.push(an.targets[hi] + ' 영업이익률 ' + fmt(an.margins.op[hi], 1) + '% — ' + an.targets[lo] + '(' + fmt(an.margins.op[lo], 1) + '%)의 ' + ratioTxt(an.margins.op[hi], an.margins.op[lo]) + ' (계산)');
-        insights.push('매출 1조 원당 영업이익: ' + an.targets[0] + ' ' + fmt(an.margins.op[0] * 100, 0) + '억 원 vs ' + an.targets[1] + ' ' + fmt(an.margins.op[1] * 100, 0) + '억 원');
-        if (an.margins.net) insights.push('순이익률도 ' + fmt(an.margins.net[hi], 1) + '% vs ' + fmt(an.margins.net[lo], 1) + '% — 수익성 격차가 반복 확인된다');
-        title = '수익성은 ' + an.targets[hi] + '가 ' + ratioTxt(an.margins.op[hi], an.margins.op[lo]) + ' 높다 — 영업이익률·순이익률 비교';
+        var mr = ratioTxt(an.margins.op[hi], an.margins.op[lo]);
+        insights.push(an.targets[hi] + ' 영업이익률 ' + fmt(an.margins.op[hi], 1) + '% — ' + an.targets[lo] + '(' + fmt(an.margins.op[lo], 1) + '%)' + (mr ? '의 ' + mr : '보다 높다') + ' (계산)');
+        insights.push('매출 100당 영업이익: ' + an.targets[0] + ' ' + fmt(an.margins.op[0], 1) + ' vs ' + an.targets[1] + ' ' + fmt(an.margins.op[1], 1));
+        if (an.margins.net) insights.push('순이익률은 ' + an.targets[hi] + ' ' + fmt(an.margins.net[hi], 1) + '% vs ' + an.targets[lo] + ' ' + fmt(an.margins.net[lo], 1) + '%');
+        title = '수익성은 ' + ga(an.targets[hi]) + ' ' + (mr ? mr + ' ' : '') + '높다 — ' + (an.margins.net ? '영업이익률·순이익률' : '영업이익률') + ' 비교';
       } else if (an.rev[0] && an.rev[1]) {
-        var diffRev = Math.abs(an.rev[0].n - an.rev[1].n);
-        insights.push('매출 격차 ' + fmt(diffRev, 1) + an.rev[0].unit + ' — ' + an.targets[0] + ' ' + fmt(an.rev[0].n, 2) + an.rev[0].unit + ' vs ' + an.targets[1] + ' ' + fmt(an.rev[1].n, 2) + an.rev[1].unit);
-        if (an.op[0] && an.op[1]) insights.push('영업이익은 ' + fmt(an.op[0].n, 2) + ' vs ' + fmt(an.op[1].n, 2) + an.op[0].unit + ' — 매출 격차(' + ratioTxt(an.rev[0].n, an.rev[1].n) + ')보다 훨씬 작다');
-        if (an.net[0] && an.net[1]) insights.push('순이익 ' + fmt(an.net[0].n, 2) + ' vs ' + fmt(an.net[1].n, 2) + an.net[0].unit + ' — 수익성 흐름은 비슷한 규모');
-        callout = { value: ratioTxt(an.rev[0].n, an.rev[1].n), label: an.targets[0] + ' 매출 ÷ ' + an.targets[1] + ' 매출 (2025, Wikidata)' };
-        title = '규모는 ' + an.targets[0] + '가 ' + ratioTxt(an.rev[0].n, an.rev[1].n) + ' 앞선다 — 매출·영업이익·순이익 비교';
+        var b1 = an.rev[0].n >= an.rev[1].n ? 0 : 1, b2 = 1 - b1, revT = ratioTxt(an.rev[b1].n, an.rev[b2].n);
+        insights.push('매출 격차 ' + fmt(Math.abs(an.rev[0].n - an.rev[1].n), 1) + an.rev[0].unit + ' — ' + an.targets[0] + ' ' + fmt(an.rev[0].n, 2) + an.rev[0].unit + ' vs ' + an.targets[1] + ' ' + fmt(an.rev[1].n, 2) + an.rev[1].unit);
+        if (an.op[0] && an.op[1]) insights.push('영업이익은 ' + an.targets[0] + ' ' + fmt(an.op[0].n, 2) + ' vs ' + an.targets[1] + ' ' + fmt(an.op[1].n, 2) + an.op[0].unit);
+        if (an.net[0] && an.net[1]) insights.push('순이익은 ' + an.targets[0] + ' ' + fmt(an.net[0].n, 2) + ' vs ' + an.targets[1] + ' ' + fmt(an.net[1].n, 2) + an.net[0].unit);
+        if (revT) callout = { value: revT, label: an.targets[b1] + ' 매출 ÷ ' + an.targets[b2] + ' 매출 (' + an.yearText + ', Wikidata)' };
+        title = '규모는 ' + ga(an.targets[b1]) + ' ' + (revT ? revT + ' ' : '') + '크다 — ' + (ch.cats || []).join('·') + ' 비교';
       }
     } else if (research.attachments && research.attachments.tables.length) {
       research.attachments.tables.forEach(function (t) {
         if (t.summary && t.primary !== undefined && ch.cats && ch.cats.length && insights.length < 3) {
           var sm = t.summary;
-          insights.push(sm.catName + ' ' + sm.count + '개 중 최고는 ' + sm.maxRow + '(' + fmt(sm.max, 0) + '), 최저는 ' + sm.minRow + '(' + fmt(sm.min, 0) + ')');
-          insights.push('평균 ' + fmt(sm.avg, 1) + ' · 최고-최저 격차 ' + ratioTxt(sm.max, sm.min));
+          insights.push(sm.catName + ' ' + sm.count + '개 중 최고는 ' + sm.maxRow + '(' + smf(sm, sm.max) + '), 최저는 ' + sm.minRow + '(' + smf(sm, sm.min) + ')');
+          insights.push('평균 ' + fmt(sm.avg, 1) + (ratioTxt(sm.max, sm.min) ? ' · 최고-최저 격차 ' + ratioTxt(sm.max, sm.min) : ''));
           if (t.trend && t.trend.values.length >= 2) {
             var f0 = t.trend.values[0], f1 = t.trend.values[t.trend.values.length - 1];
             if (f0 > 0) insights.push(t.trend.cats[0] + '→' + t.trend.cats[t.trend.cats.length - 1] + ' 합계 ' + fmt(f0, 0) + '→' + fmt(f1, 0) + ' (' + (f1 >= f0 ? '+' : '') + fmt((f1 / f0 - 1) * 100, 1) + '%)');
@@ -1295,13 +1435,12 @@
         }
       });
       if (insights.length < 2) insights.push('첨부 자료에서 직접 집계한 값만 사용했다 — 수치의 원본은 ' + research.attachments.files[0].name);
-      title = which === 'trend' ? ch.title : (ch.title + ' — 상위 ' + (ch.cats ? ch.cats.length : 0) + '개 기준');
-    } else if (spec.purpose.id === 'campaign') {
+      title = which === 'trend' ? ch.title : (ch.title + (/상위/.test(ch.unitNote || '') ? ' — 상위 ' : ' — 전체 ') + (ch.cats ? ch.cats.length : 0) + '개 기준');
+    } else if (spec.purpose.id === 'campaign' && /매장 수/.test((ch.series[0] || {}).name || '')) {
       var ser = ch.cats || [];
-      insights.push((ser[0] || '첫 기록') + '→' + (ser[ser.length - 1] || '최근') + ' 매장 수 ' + fmt(ch.series[0].values[0], 0) + '→' + fmt(ch.series[0].values[ch.series[0].values.length - 1], 0) + ' — 도달 기반이 넓어졌다');
-      insights.push('매장 수가 많을수록 신메뉴 출시 캠페인의 접점(도달)과 재구매 기회가 커진다');
+      insights.push((ser[0] || '첫 기록') + '→' + (ser[ser.length - 1] || '최근') + ' 매장 수 ' + fmt(ch.series[0].values[0], 0) + '→' + fmt(ch.series[0].values[ch.series[0].values.length - 1], 0) + ' — 고객 접점의 규모를 보여 준다');
       insights.push('공개 자료에서 확인된 연도별 매장 수만 사용했다 — 실측 캠페인 수치는 사내 데이터로 보완 필요');
-      title = '매장 수는 ' + fmt(ch.series[0].values[ch.series[0].values.length - 1], 0) + '개까지 늘며 캠페인 도달 기반을 넓혔다';
+      title = '최근 매장 수는 ' + fmt(ch.series[0].values[ch.series[0].values.length - 1], 0) + '개 — 캠페인이 닿을 수 있는 접점이다';
     } else {
       var st = keyStatements(research, spec, 3);
       insights = st.slice(0, 3);
@@ -1412,7 +1551,7 @@
     } else if (research.gaps && research.gaps.length) {
       insights = [cut(research.gaps[0], 90)];
     } else {
-      insights = keyStatements(research, spec, 2);
+      insights = (research.sections || []).some(function (x) { return x.fromDoc; }) ? [] : keyStatements(research, spec, 2);
     }
     return {
       type: 'table', eyebrow: isCampaign ? 'MEASUREMENT' : 'FRAME', title: cut(title, 46),
@@ -1426,32 +1565,19 @@
     var an = compareAnalysis(research);
     if (an) {
       var cards = [];
-      if (an.rev[0] && an.rev[1]) cards.push({ tag: 'SCALE', title: '규모 — ' + ratioTxt(an.rev[0].n, an.rev[1].n) + ' 차이', body: '매출 ' + fmt(an.rev[0].n, 2) + an.rev[0].unit + ' vs ' + fmt(an.rev[1].n, 2) + an.rev[1].unit + '. 직원 수도 ' + (an.emp[0] && an.emp[1] ? ratioTxt(an.emp[0].n, an.emp[1].n) + ' 차이로, 사업 폭과 인력 기반이 다르다.' : '자료에서 확인된다.'), foot: 'Wikidata 2025' });
+      if (an.rev[0] && an.rev[1]) cards.push({ tag: 'SCALE', title: '규모 — ' + an.targets[an.rev[0].n >= an.rev[1].n ? 0 : 1] + ' 우위', body: '매출 ' + fmt(an.rev[0].n, 2) + an.rev[0].unit + ' vs ' + fmt(an.rev[1].n, 2) + an.rev[1].unit + '.' + (an.emp[0] && an.emp[1] ? ' 직원 수는 ' + an.metricRow('직원 수').values.slice(0, 2).map(function (v) { return String(v).replace(/\s*명$/, '') + '명'; }).join(' vs ') + '이다.' : ''), foot: 'Wikidata · ' + an.yearText });
       if (an.margins) {
         var hi = an.margins.op[0] >= an.margins.op[1] ? 0 : 1;
-        cards.push({ tag: 'PROFITABILITY', title: '수익성 — ' + an.targets[hi] + ' 우위', body: '영업이익률 ' + fmt(an.margins.op[hi], 1) + '% vs ' + fmt(an.margins.op[1 - hi], 1) + '%. 매출 1조 원당 영업이익이 ' + fmt(an.margins.op[0] * 100, 0) + '억 vs ' + fmt(an.margins.op[1] * 100, 0) + '억 원이다.' + (an.margins.op[hi] > 30 ? ' 고수익 구조는 업황 변동에 민감할 수 있다.' : ''), foot: '계산: 영업이익 ÷ 매출' });
+        cards.push({ tag: 'PROFITABILITY', title: '수익성 — ' + an.targets[hi] + ' 우위', body: '영업이익률 ' + fmt(an.margins.op[hi], 1) + '% vs ' + fmt(an.margins.op[1 - hi], 1) + '%. 같은 매출을 올렸을 때 ' + ga(an.targets[hi]) + ' 더 많은 이익을 남긴다.', foot: '계산: 영업이익 ÷ 매출' });
       }
-      if (an.net[0] && an.net[1]) cards.push({ tag: 'IMPLICATION', title: '시사점 — 강점이 다른 만큼 협력·벤치마크 축도 다르다', body: '규모·라인업은 ' + an.targets[an.rev[0] && an.rev[0].n >= an.rev[1].n ? 0 : 1] + ', 수익성·효율은 ' + an.targets[an.margins && an.margins.op[0] >= an.margins.op[1] ? 0 : 1] + '에서 배울 점이 있다. 지표 기준일을 맞춘 뒤 추가 지표로 검증한다.', foot: '지표 기준: ' + (an.year || '2025') });
+      if (an.rev[0] && an.rev[1] && an.margins) cards.push({ tag: 'IMPLICATION', title: '시사점 — 무엇을 배울지 나눠서 본다', body: '규모는 ' + an.targets[an.rev[0] && an.rev[0].n >= an.rev[1].n ? 0 : 1] + ', 수익성은 ' + an.targets[an.margins && an.margins.op[0] >= an.margins.op[1] ? 0 : 1] + '의 방식을 참고한다. 지표 기준일을 맞춘 뒤 추가 지표로 검증한다.', foot: '지표 기준: ' + an.yearText });
       if (cards.length >= 2) {
         var t = an.margins && an.rev[0] && an.rev[1] ? ('규모의 ' + an.targets[an.rev[0].n >= an.rev[1].n ? 0 : 1] + ', 수익성의 ' + an.targets[an.margins.op[0] >= an.margins.op[1] ? 0 : 1] + ' — 시사점 3가지') : (an.targets[0] + ' vs ' + an.targets[1] + ' — 핵심 시사점');
         return { type: 'cards', cols: cards.length >= 3 ? 3 : 2, eyebrow: 'INSIGHT', title: cut(t, 46), cards: cards.slice(0, 3) };
       }
       return null;
     }
-    var att = research.attachments;
-    if (att && att.tables.length && att.tables[0].summary) {
-      var tb = att.tables[0], sm = tb.summary;
-      var cards2 = [];
-      cards2.push({ tag: 'TOP', title: '최고 — ' + sm.maxRow, body: sm.primaryName + ' ' + fmt(sm.max, 0) + '. 평균(' + fmt(sm.avg, 1) + ')의 ' + ratioTxt(sm.max, sm.avg) + ' 수준으로, 이 지점의 실행 방식을 벤치마크로 삼는다.', metric: fmt(sm.max, 0), metricUnit: '', foot: tb.source });
-      cards2.push({ tag: 'LOW', title: '최저 — ' + sm.minRow, body: sm.primaryName + ' ' + fmt(sm.min, 0) + '. 최고 대비 ' + ratioTxt(sm.max, sm.min) + ' 차이로, 원인 진단과 집중 지원이 필요하다.', metric: fmt(sm.min, 0), metricUnit: '', foot: tb.source });
-      if (tb.trend) {
-        var tv = tb.trend.values;
-        var chg = tv[0] > 0 ? (tv[tv.length - 1] / tv[0] - 1) * 100 : 0;
-        cards2.push({ tag: 'TREND', title: '추이 — ' + (chg >= 0 ? '+' : '') + fmt(chg, 1) + '%', body: tb.trend.cats[0] + '→' + tb.trend.cats[tb.trend.cats.length - 1] + ' 합계가 ' + fmt(tv[0], 0) + '→' + fmt(tv[tv.length - 1], 0) + '. 증가 추세라면 현재의 채널·프로모션을 유지한다.', foot: '첨부 집계' });
-      }
-      if (cards2.length < 2) cards2.push({ tag: 'ACTION', title: '평균과 격차 관리', body: '평균 ' + fmt(sm.avg, 1) + ' · 최고-최저 격차 ' + ratioTxt(sm.max, sm.min) + '. 상위 지점의 실행 방식을 하위 지점에 복제한다.', foot: tb.source });
-      return { type: 'cards', cols: cards2.length >= 3 ? 3 : 2, eyebrow: 'INSIGHT', title: cut((tb.catName || '구분') + '별 ' + sm.primaryName + ' 격차가 핵심 — 최고 ' + sm.maxRow + ' vs 최저 ' + sm.minRow, 46), cards: cards2.slice(0, 3) };
-    }
+    if ((bestTable(research.attachments) || {}).summary) return mkAttachmentInsightCards(spec, research);
     /* 웹 섹션 기반 인사이트 카드 */
     var secs = (research.sections || []);
     var cards3 = [];
@@ -1474,7 +1600,7 @@
       });
     }
     if (cards3.length < 2) return null;
-    return { type: 'cards', cols: cards3.length >= 3 ? 3 : 2, eyebrow: 'INSIGHT', title: cut(spec.title + ' — 공개 자료에서 확인한 핵심 포인트', 46), cards: cards3.slice(0, 3) };
+    return { type: 'cards', cols: cards3.length >= 3 ? 3 : 2, eyebrow: 'INSIGHT', title: cut(spec.title + (cards3.some(function (c) { return /첨부/.test(c.foot); }) ? ' — 자료에서 확인한 핵심 포인트' : ' — 공개 자료에서 확인한 핵심 포인트'), 46), cards: cards3.slice(0, 3) };
   }
 
   function mkRisksCards(spec, research) {
@@ -1488,21 +1614,21 @@
     } else if (compareAnalysis(research)) {
       var an = compareAnalysis(research);
       cards = [
-        { tag: 'CAVEAT 01', title: '기준 연도·환율 차이', body: '지표마다 기준 연도가 다르면 비교가 왜곡된다(직원 수 2021, 매출 2025 등). 기준일을 명시하고 필요하면 주석을 단다.' },
+        { tag: 'CAVEAT 01', title: '기준 연도·환율 차이', body: '지표마다 기준 연도가 다르면 비교가 왜곡된다(이 자료의 기준: ' + an.yearText + '). 기준일을 명시하고 필요하면 주석을 단다.' },
         { tag: 'CAVEAT 02', title: '단일 출처 의존', body: 'Wikidata·위키백과 수치는 편집 시점에 따라 달라진다. 공시·IR 원문으로 교차 확인한다.' },
         { tag: 'CAVEAT 03', title: '지표로 보이지 않는 것', body: an.targets.join('·') + ' 비교는 규모·수익성에 한정된다. 기술 경쟁력·고객 충성도·조직 역량은 별도 정성 평가가 필요하다.' }
       ];
     } else if (research.attachments && research.attachments.tables.length) {
       cards = [
         { tag: 'RISK 01', title: '집계 기준 오류', body: '첨부 자료의 누락 행·단위 혼재를 먼저 점검한다. 합계와 원본을 대조해 기준을 고정한다.' },
-        { tag: 'RISK 02', title: '표본 편중', body: '상위·하위 지점의 차이가 구조적 요인인지 일시적 요인인지 최근 3개월 추이로 확인한다.' },
+        { tag: 'RISK 02', title: '표본 편중', body: '최고·최저 차이가 계속되는 것인지 일시적인 것인지 이전 기간 자료로 확인한다.' },
         { tag: 'RISK 03', title: '실행 없는 보고', body: '개선안마다 담당·기한·점검 지표를 붙여 다음 회의에서 검증한다.' }
       ];
     } else {
       cards = [
-        { tag: 'RISK 01', title: '데이터 공백', body: '공개 자료에서 확인되지 않은 수치는 지어내지 않고 공백으로 표시했다. 사내 데이터로 채워 검증한다.' },
-        { tag: 'RISK 02', title: '출처 시점 차이', body: '자료마다 기준 연도가 다를 수 있어 수치 옆에 출처와 연도를 함께 표기했다.' },
-        { tag: 'RISK 03', title: '일반론으로 흐르는 위험', body: '결론을 실행 항목과 점검 지표로 연결해 발표 후 바로 일정에 옮길 수 있게 했다.' }
+        { tag: 'RISK 01', title: '데이터 공백', body: '공개 자료에서 확인되지 않은 수치가 있다. 사내 데이터로 채워 검증한다.' },
+        { tag: 'RISK 02', title: '출처 시점 차이', body: '자료마다 기준 연도가 다를 수 있다. 수치를 쓸 때 출처와 연도를 함께 확인한다.' },
+        { tag: 'RISK 03', title: '일반론으로 흐르는 위험', body: '결론마다 할 일과 점검 지표를 붙여 발표 후 바로 일정에 옮긴다.' }
       ];
     }
     return { type: 'cards', cols: 3, eyebrow: 'RISK & CHECK', title: '실행 전에 확인할 리스크 3가지와 대응', cards: cards };
@@ -1520,16 +1646,16 @@
     } else if (compareAnalysis(research)) {
       items = [
         { when: '1단계 · 1주', title: '지표 기준 통일', body: '비교할 지표의 기준 연도·단위(조 원, 명)를 고정하고 출처를 Wikidata·공시로 교차 확인한다.' },
-        { when: '2단계 · 2주', title: '추가 지표 확보', body: '메모리 점유율·설비투자·HBM 매출 등 공개 지표를 보태 규모·수익성 외 경쟁력까지 본다.' },
+        { when: '2단계 · 2주', title: '추가 지표 확보', body: '점유율·투자액·고객 지표 등 업종에 맞는 공개 지표를 보태 규모·수익성 외 경쟁력까지 본다.' },
         { when: '3단계 · 3~4주', title: '시나리오 비교', body: '각사의 강점에 맞춰 협력·투자·벤치마킹 관점의 시나리오와 조건을 정리한다.' },
         { when: '4단계 · 5주', title: '의사결정 연결', body: '비교 결과를 실행 과제(담당·기한)로 옮기고 추적 지표를 지정한다.' }
       ];
     } else if (research.attachments && research.attachments.tables.length) {
       items = [
-        { when: '즉시', title: '기준선 고정', body: '첨부 자료의 합계·평균·최고·최저를 기준선으로 저장하고 이상치 행을 확인한다.' },
-        { when: '1개월', title: '상위 지점 벤치마크', body: '최고 성과 지점의 실행 방식을 정리해 하위 지점에 적용할 체크리스트로 만든다.' },
-        { when: '2~3개월', title: '중간 점검', body: '월별 추이와 지점별 격차가 줄었는지 같은 지표로 다시 계산한다.' },
-        { when: '4개월', title: '목표 재설정', body: '결과를 반영해 다음 분기 목표와 지원 우선순위를 조정한다.' }
+        { when: '1단계', title: '기준선 고정', body: '첨부 자료의 합계·평균·최고·최저를 기준선으로 저장하고 이상치 행을 확인한다.' },
+        { when: '2단계', title: '원인 확인', body: unitOf(research) + '별 차이가 난 원인을 담당자와 함께 확인한다.' },
+        { when: '3단계', title: '개선안 실행', body: '원인별로 할 일을 정하고 담당과 기한을 붙인다.' },
+        { when: '4단계', title: '같은 표로 재점검', body: '다음 기간 자료를 같은 방식으로 집계해 격차가 줄었는지 확인한다.' }
       ];
     } else {
       items = [
@@ -1542,14 +1668,16 @@
     var hasAtt = !!(research.attachments && research.attachments.tables && research.attachments.tables.some(function (t) { return !!t.summary; }));
     var tlTitle = spec.purpose.id === 'campaign' ? '출시 후 4주, 이 순서로 성과를 점검한다'
       : (compareAnalysis(research) ? '비교를 의사결정까지 연결하는 4단계 로드맵'
-        : (hasAtt ? '기준선 고정부터 목표 재설정까지 4단계로 점검한다' : '다음 4단계로 실행·점검 일정을 정리한다'));
+        : (hasAtt ? '기준선 고정부터 재점검까지 4단계로 진행한다' : '다음 4단계로 실행·점검 일정을 정리한다'));
     return { type: 'timeline', eyebrow: 'ROADMAP', title: cut(tlTitle, 46), timeline: items };
   }
 
-  function mkAttachmentTable(spec, research) {
+  function unitOf(research) { var t = bestTable(research.attachments); return (t && t.catName) || '항목'; }
+
+  function mkAttachmentTable(spec, research, only) {
     var att = research.attachments;
     if (!att || !att.tables.length) return null;
-    var tb = att.tables.reduce(function (a, b) { return ((b.summary ? 1 : 0) + b.rows.length) > ((a.summary ? 1 : 0) + a.rows.length) ? b : a; }, att.tables[0]);
+    var tb = only || att.tables.reduce(function (a, b) { return ((b.summary ? 1 : 0) + b.rows.length) > ((a.summary ? 1 : 0) + a.rows.length) ? b : a; }, att.tables[0]);
     var headers, rows, weights;
     if (tb.computedTotal && tb.monthCols && tb.monthCols.length) {
       var lastMonths = tb.monthCols.slice(-3);
@@ -1560,77 +1688,156 @@
       });
       weights = [1.15, 1.1, 1, 1, 1];
     } else {
-      headers = tb.headers.slice(0, 5);
-      rows = tb.rows.slice(0, 6).map(function (r) { return headers.map(function (_, i) { return cut(r[i] || '', 16); }); });
+      /* 분류 열은 꼭 넣고, 값 열을 앞에서부터 붙인다. 기간 표가 아니면 큰 값부터 보여 준다 */
+      var colIdx = [tb.catCol].concat(tb.headers.map(function (_, i) { return i; }).filter(function (i) { return i !== tb.catCol; })).slice(0, 5);
+      if (tb.primary >= 0 && colIdx.indexOf(tb.primary) < 0) colIdx[colIdx.length - 1] = tb.primary;
+      headers = colIdx.map(function (i) { return tb.headers[i]; });
+      var src = tb.rows.slice();
+      if (tb.summary && !tb.timeRows && tb.primary >= 0) src.sort(function (a, b) { return (parseCellNum(b[tb.primary]) || 0) - (parseCellNum(a[tb.primary]) || 0); });
+      rows = src.slice(0, 6).map(function (r) { return colIdx.map(function (i) { return r[i]; }); }).map(function (r) { return headers.map(function (_, i) { return cut(r[i] || '', 16); }); });
       weights = [1.3].concat(new Array(Math.max(0, headers.length - 1)).fill(1));
     }
     if (rows.length < 2) return null;
     var insights = [];
     if (tb.summary) {
-      insights.push('전체 ' + tb.summary.count + '개 ' + tb.summary.primaryName + ' 합계 ' + fmt(tb.summary.sum, 0) + ' · 평균 ' + fmt(tb.summary.avg, 1));
-      insights.push('최고 ' + tb.summary.maxRow + '(' + fmt(tb.summary.max, 0) + ')' + josa(tb.summary.maxRow, '과', '와') + ' 최저 ' + tb.summary.minRow + '(' + fmt(tb.summary.min, 0) + ') — ' + ratioTxt(tb.summary.max, tb.summary.min) + ' 격차');
+      insights.push('전체 ' + tb.summary.count + '개 ' + tb.catName + ' ' + tb.summary.primaryName + (tb.summary.isRate ? '' : (/합계$/.test(tb.summary.primaryName) ? ' ' : ' 합계 ') + fmt(tb.summary.sum, 0) + ' ·') + ' 평균 ' + fmt(tb.summary.avg, 1));
+      insights.push('최고 ' + tb.summary.maxRow + '(' + smf(tb.summary, tb.summary.max) + ')' + josa(tb.summary.maxRow, '과', '와') + ' 최저 ' + tb.summary.minRow + '(' + smf(tb.summary, tb.summary.min) + ')' + gapTxt(tb.summary));
     }
     return {
       type: 'table', eyebrow: 'DATA TABLE',
-      title: cut(tb.source + ' — ' + (tb.summary ? tb.summary.primaryName + ' 상위 ' + rows.length + '개 를 정리했다'.replace('개 를', '개 ' + tb.catName + '을') : '상위 ' + rows.length + '행을 정리했다'), 46),
+      title: cut(tb.source + ' — ' + (tb.summary && !tb.timeRows ? tb.summary.primaryName + ' 상위 ' + rows.length + '개 ' + tb.catName + josa(tb.catName, '을', '를') + ' 정리했다' : '앞 ' + rows.length + '행을 정리했다'), 46),
       table: { headers: headers, rows: rows, weights: weights, note: '첨부 파일 원본에서 ' + tb.rows.length + '행 중 ' + rows.length + '행 발췌 · 단위는 원본 기준' + (tb.computedTotal ? ' · ' + tb.computedTotal.name + '은 월별 값으로 계산' : '') },
       insights: insights, insightTitle: '해석',
       source: '출처: 첨부 파일 ' + tb.source + (tb.sheet ? ' · ' + tb.sheet : '')
     };
   }
 
-  function mkAttachmentInsightCards(spec, research) {
-    var att = research.attachments;
-    if (!att || !att.tables.length || !att.tables[0].summary) return null;
-    var tb = att.tables[0], sm = tb.summary;
-    var cards = [
-      { tag: 'TOP', title: '최고 — ' + sm.maxRow, body: sm.primaryName + ' ' + fmt(sm.max, 0) + '. 평균(' + fmt(sm.avg, 1) + ')의 ' + ratioTxt(sm.max, sm.avg) + ' 수준으로, 이 ' + tb.catName + '의 실행 방식을 벤치마크로 삼는다.', foot: tb.source },
-      { tag: 'LOW', title: '최저 — ' + sm.minRow, body: sm.primaryName + ' ' + fmt(sm.min, 0) + '. 최고 대비 ' + ratioTxt(sm.max, sm.min) + ' 차이로, 원인 진단과 집중 지원이 필요하다.', foot: tb.source },
-      tb.trend
-        ? (function () {
-            var tv = tb.trend.values;
-            var chg = tv[0] > 0 ? (tv[tv.length - 1] / tv[0] - 1) * 100 : 0;
-            return { tag: 'TREND', title: '추이 — ' + (chg >= 0 ? '+' : '') + fmt(chg, 1) + '%', body: tb.trend.cats[0] + '→' + tb.trend.cats[tb.trend.cats.length - 1] + ' 합계 ' + fmt(tv[0], 0) + '→' + fmt(tv[tv.length - 1], 0) + '. 이 추세를 유지할지 점검한다.', foot: '첨부 집계' };
-          })()
-        : { tag: 'ACTION', title: '평균과 격차 관리', body: '평균 ' + fmt(sm.avg, 1) + ' · 최고-최저 격차 ' + ratioTxt(sm.max, sm.min) + '. 상위 ' + tb.catName + '의 실행을 하위 ' + tb.catName + '에 복제한다.', foot: tb.source }
-    ];
+  function mkAttachmentInsightCards(spec, research, only) {
+    var tb = only || bestTable(research.attachments);
+    if (!tb || !tb.summary) return null;
+    var sm = tb.summary, r = ratioTxt(sm.max, sm.min), ra = ratioTxt(sm.max, sm.avg);
+    var last;
+    if (tb.trend) {
+      var tv = tb.trend.values, c0 = tb.trend.cats[0], c1 = tb.trend.cats[tb.trend.cats.length - 1];
+      var chg = tv[0] > 0 ? (tv[tv.length - 1] / tv[0] - 1) * 100 : null;
+      last = { tag: 'TREND', title: '추이 — ' + (chg === null ? fmt(tv[0], 0) + '→' + fmt(tv[tv.length - 1], 0) : (chg >= 0 ? '+' : '') + fmt(chg, 1) + '%'),
+        body: c0 + '→' + c1 + ' 합계 ' + fmt(tv[0], 0) + '→' + fmt(tv[tv.length - 1], 0) + '. ' + (tv[tv.length - 1] >= tv[0] ? '늘어난 요인을 확인해 이어 간다.' : '줄어든 요인을 먼저 확인한다.'), foot: '첨부 집계' };
+    } else {
+      last = { tag: 'AVERAGE', title: '평균 — ' + fmt(sm.avg, 1), body: sm.count + '개 ' + tb.catName + ' 평균이다. 평균보다 낮은 ' + tb.catName + josa(tb.catName, '은', '는') + ' ' + belowAvg(tb) + '개다.', foot: tb.source };
+    }
     return {
       type: 'cards', cols: 3, eyebrow: 'INSIGHT',
-      title: cut(tb.catName + '별 ' + sm.primaryName + ' — 최고 ' + sm.maxRow + josa(sm.maxRow, '과', '와') + ' 최저 ' + sm.minRow + '의 격차가 ' + ratioTxt(sm.max, sm.min), 46),
-      cards: cards
+      title: cut((tb.timeRows ? '' : tb.catName + '별 ') + sm.primaryName + ' — 최고는 ' + sm.maxRow + ', 최저는 ' + sm.minRow + josa(sm.minRow, '이다', '다') + (r ? ' (격차 ' + r + ')' : ''), 46),
+      cards: [
+        { tag: 'TOP', title: '최고 — ' + sm.maxRow, body: sm.primaryName + ' ' + smf(sm, sm.max) + (ra ? '. 평균(' + fmt(sm.avg, 1) + ')의 ' + ra + '다' : '') + '. ' + (tb.timeRows ? '이때 무엇이 달랐는지 확인한다.' : '잘된 이유를 확인해 다른 ' + tb.catName + '에 적용한다.'), foot: tb.source },
+        { tag: 'LOW', title: '최저 — ' + sm.minRow, body: sm.primaryName + ' ' + smf(sm, sm.min) + (r ? '. 최고와 ' + r + ' 차이다' : '') + '. 낮은 원인을 먼저 확인한다.', foot: tb.source },
+        last
+      ]
     };
+  }
+  function belowAvg(tb) {
+    var vals = tb.computedTotal ? tb.computedTotal.values : tb.rows.map(function (r) { return parseCellNum(r[tb.primary]); });
+    return vals.filter(function (v) { return v !== null && v < tb.summary.avg; }).length;
   }
 
   function mkAttachmentImprovement(spec, research) {
-    var att = research.attachments;
-    if (!att || !att.tables.length || !att.tables[0].summary) return null;
-    var tb = att.tables[0], sm = tb.summary;
-    var isMonth = !!(tb.trend && tb.trend.cats && tb.trend.cats.length >= 3);
-    var cards = [
-      { tag: 'PLAN 01', title: '상위 지점 벤치마크', body: sm.maxRow + '의 상권·진열·프로모션 방식을 체크리스트로 정리해 전 ' + tb.catName + '에 배포한다.', foot: '근거: ' + sm.primaryName + ' 최고 ' + fmt(sm.max, 0) },
-      { tag: 'PLAN 02', title: '하위 지점 집중 지원', body: sm.minRow + '에는 원인 진단 후 2주간 집중 지원한다. 목표는 평균(' + fmt(sm.avg, 1) + ') 도달이다.', foot: '근거: 최저 ' + fmt(sm.min, 0) },
-      { tag: 'PLAN 03', title: isMonth ? '월별 추이 관리' : '격차 모니터링', body: isMonth ? tb.trend.cats[0] + '→' + tb.trend.cats[tb.trend.cats.length - 1] + ' 추이를 매월 같은 표로 점검한다.' : '매월 같은 지표로 상위·하위 격차가 줄었는지 확인한다.', foot: '첨부 데이터 기준' }
+    var tb = bestTable(research.attachments);
+    if (!tb || !tb.summary) return null;
+    var sm = tb.summary, unit = tb.catName;
+    var cards = tb.timeRows ? [
+      { tag: 'PLAN 01', title: '높았던 시기 원인 확인', body: sm.maxRow + '에 ' + sm.primaryName + josa(sm.primaryName, '이', '가') + ' 가장 높았던 이유를 정리해 다시 쓸 수 있는 방법을 고른다.', foot: '근거: 최고 ' + smf(sm, sm.max) },
+      { tag: 'PLAN 02', title: '낮았던 시기 대비', body: sm.minRow + '에 낮아진 원인을 확인하고 같은 상황이 오기 전에 할 일을 정한다.', foot: '근거: 최저 ' + smf(sm, sm.min) },
+      { tag: 'PLAN 03', title: '같은 표로 추이 관리', body: '다음 기간도 같은 표에 이어 적어 평균(' + fmt(sm.avg, 1) + ')과 비교한다.', foot: '첨부 데이터 기준' }
+    ] : [
+      { tag: 'PLAN 01', title: '상위 ' + cut(unit, 8) + ' 방식 확인', body: sm.maxRow + '의 방식 중 다른 ' + unit + '에도 쓸 수 있는 것을 목록으로 만든다.', foot: '근거: ' + sm.primaryName + ' 최고 ' + smf(sm, sm.max) },
+      { tag: 'PLAN 02', title: '하위 ' + cut(unit, 8) + ' 집중 지원', body: sm.minRow + '의 원인을 확인하고 지원한다. 1차 목표는 평균(' + fmt(sm.avg, 1) + ')이다.', foot: '근거: 최저 ' + smf(sm, sm.min) },
+      { tag: 'PLAN 03', title: '격차 점검', body: '같은 지표로 다시 집계해 최고·최저 격차가 줄었는지 확인한다.', foot: '첨부 데이터 기준' }
     ];
-    return { type: 'cards', cols: 3, eyebrow: 'ACTION PLAN', title: cut('하반기 개선안 — 상위 지점 벤치마크·하위 지점 지원·추이 관리로 나눴다', 46), cards: cards };
+    var head = (spec.raw || '').match(/(상반기|하반기|[1-4]\s*분기|다음\s*(?:달|분기|해)|내년)\s*(?=개선|실행|계획|전략|목표)/);
+    return { type: 'cards', cols: 3, eyebrow: 'ACTION PLAN', title: cut((head ? head[1] + ' ' : '') + (tb.timeRows ? '개선안 — 높고 낮았던 이유를 찾아 다음 기간에 반영한다' : '개선안 — 잘된 방식을 옮기고 낮은 곳부터 지원한다'), 46), cards: cards };
+  }
+
+  /* 사진 슬라이드 — 올린 사진을 그대로 싣는다 */
+  function mkPhotoSlides(spec, research) {
+    return ((research.attachments && research.attachments.images) || []).slice(0, 6).filter(function (im) { return im && im.dataUrl; }).map(function (im, i) {
+      return {
+        type: 'photo', eyebrow: 'PHOTO ' + pad2(i + 1), title: cut('사진 ' + (i + 1) + ' — ' + String(im.name || '첨부 사진').replace(/\.[a-z0-9]+$/i, ''), 46),
+        image: { name: im.name, width: im.width, height: im.height, dataUrl: im.dataUrl },
+        caption: im.caption || '', source: '출처: 첨부 사진 ' + (im.name || '')
+      };
+    });
+  }
+
+  /* ---- 같은 내용 반복 막기 */
+  function bodyKeys(sl) {
+    var norm = function (t) { return String(t || '').replace(/\s+/g, '').slice(0, 36); };
+    if (sl.type === 'photo') return [String((sl.image || {}).dataUrl || '').slice(-200)];
+    if (sl.cards) return sl.cards.map(function (c) { return norm(c.body || c.title); });
+    if (sl.timeline) return sl.timeline.map(function (t) { return norm(t.body); });
+    if (sl.table) return (sl.table.rows || []).map(function (r) { return norm(r.join('|')); });
+    if (sl.chart) return [JSON.stringify([sl.chart.cats, (sl.chart.series || []).map(function (x) { return x.values; })])];
+    if (sl.kpis) return sl.kpis.map(function (k) { return norm(k.label + k.value); });
+    return [norm(sl.title)];
+  }
+  /** 두 슬라이드의 본문이 절반 이상(strict면 절반 초과) 같은가 */
+  function sameContent(a, b, strict) {
+    if (a.type !== b.type) return false;
+    var ka = bodyKeys(a), kb = bodyKeys(b);
+    if (!ka.length || !kb.length) return false;
+    var hit = ka.filter(function (k) { return k && kb.some(function (o) { return o === k || (o.length >= 10 && k.length >= 10 && (o.indexOf(k.replace(/…$/, '')) === 0 || k.indexOf(o.replace(/…$/, '')) === 0)); }); }).length, base = Math.min(ka.length, kb.length);
+    return strict ? hit > base / 2 : hit >= base / 2;
+  }
+  function duplicatePairs(slides) {
+    var out = [];
+    slides.forEach(function (a, i) {
+      if (a.type === 'cover' || a.type === 'closing') return;
+      for (var j = i + 1; j < slides.length; j++) if (sameContent(a, slides[j], true)) out.push([i + 1, j + 1]);
+    });
+    return out;
   }
 
   function mkFillerSlides(spec, research) {
-    return [
+    var list = [
       mkRisksCards(spec, research),
       mkTimeline(spec, research),
-      mkInsightCards(spec, research),
-      mkCardsFromSections(spec, research, 2, 3),
-      mkMeasureTable(spec, research),
-      mkOutcomeChecklist(spec, research),
-      mkSourcesCards(spec, research)
-    ].filter(Boolean);
+      mkInsightCards(spec, research)
+    ];
+    /* 첨부 표가 여러 개면 표마다 한 장씩 */
+    ((research.attachments && research.attachments.tables) || []).forEach(function (t) {
+      list.push(mkAttachmentTable(spec, research, t));
+      if (t.summary) list.push(mkAttachmentInsightCards(spec, research, t));
+    });
+    /* 문서·웹 자료의 소제목 묶음 */
+    for (var o = 0; o < Math.min((research.sections || []).length, 60); o += 2) list.push(mkCardsFromSections(spec, research, o, 2));
+    list.push(mkMeasureTable(spec, research), mkOutcomeChecklist(spec, research), mkSourcesCards(spec, research));
+    return list.filter(Boolean);
+  }
+
+  /* 자료가 없을 때 쓰는 질문 슬라이드 — 장마다 묻는 것이 다르다 */
+  function mkQuestionSlides(spec) {
+    var Q = [
+      ['배경', '왜 지금 이 일을 하는지 먼저 밝힌다', [['지금 상황', '현재 상태를 숫자나 사실로 적는다.'], ['불편한 점', '누가 어떤 어려움을 겪는지 적는다.'], ['미루면 생기는 일', '하지 않을 때의 손해를 적는다.']]],
+      ['목표', '끝났을 때의 모습을 한 문장으로 정한다', [['바라는 결과', '무엇이 달라져야 하는지 적는다.'], ['확인할 숫자', '성공을 판단할 숫자와 목표값을 적는다.'], ['하지 않을 것', '이번에 다루지 않을 범위를 적는다.']]],
+      ['대상', '누구를 위한 일인지 좁힌다', [['주요 대상', '가장 먼저 도울 사람을 적는다.'], ['필요한 것', '그 사람이 가장 원하는 것을 적는다.'], ['만나는 곳', '그 사람을 어디서 만날 수 있는지 적는다.']]],
+      ['내용', '무엇을 할지 세 가지로 묶는다', [['첫째 할 일', '가장 효과가 큰 일을 적는다.'], ['둘째 할 일', '첫째를 도와주는 일을 적는다.'], ['셋째 할 일', '나중에 이어 갈 일을 적는다.']]],
+      ['방법', '어떤 순서로 진행할지 정한다', [['준비', '시작 전에 갖춰야 할 것을 적는다.'], ['진행', '매주 할 일을 적는다.'], ['마무리', '끝난 뒤 정리할 것을 적는다.']]],
+      ['사람', '누가 무엇을 맡는지 정한다', [['책임자', '최종 결정을 할 사람을 적는다.'], ['실무 담당', '일을 직접 할 사람을 적는다.'], ['도와줄 곳', '협조가 필요한 부서를 적는다.']]],
+      ['비용', '필요한 돈과 시간을 밝힌다', [['필요한 비용', '항목별 금액을 적는다.'], ['필요한 시간', '담당자별로 드는 시간을 적는다.'], ['줄일 방법', '이미 있는 것을 쓸 수 있는지 적는다.']]],
+      ['기대 효과', '얻는 것을 숫자로 약속한다', [['바로 좋아지는 것', '한 달 안에 보일 변화를 적는다.'], ['나중에 좋아지는 것', '석 달 뒤의 변화를 적는다.'], ['확인 방법', '언제 무엇으로 잴지 적는다.']]],
+      ['비슷한 사례', '먼저 해 본 곳에서 배운다', [['잘된 사례', '참고할 곳과 그 이유를 적는다.'], ['안된 사례', '피해야 할 점을 적는다.'], ['우리에게 맞게', '그대로 쓸 수 없는 부분을 적는다.']]],
+      ['예상 질문', '듣는 사람이 물을 것을 미리 답한다', [['비용 질문', '왜 이만큼 드는지 답을 적는다.'], ['효과 질문', '효과를 믿을 근거를 적는다.'], ['일정 질문', '늦어지면 어떻게 할지 적는다.']]]
+    ];
+    return Q.map(function (q) {
+      return { type: 'cards', cols: 3, eyebrow: 'TO FILL', title: cut(q[0] + ' — ' + q[1], 46), needsInput: true,
+        cards: q[2].map(function (c, i) { return { tag: '질문 ' + pad2(i + 1), title: c[0], body: c[1], foot: '내용 입력 필요' }; }) };
+    });
   }
 
   function mkOutcomeChecklist(spec, research) {
     var cards = [
-      { tag: 'DATA', title: '데이터 — 무엇을 근거로 삼나', body: '웹검색 출처 ' + (research.sources || []).filter(function (x) { return /^https?:/.test(x.url); }).length + '개, 수치 ' + ((research.web && research.web.figures) || []).length + '건, 첨부 ' + (research.attachments.files.length) + '건. 확인되지 않은 수치는 공백으로 표시했다.' },
-      { tag: 'MESSAGE', title: '메시지 — 결론이 한 문장으로 말되나', body: spec.title + ' — ' + (spec.purpose.label) + '. 모든 슬라이드 제목을 결론형으로 쓰고 근거는 본문에 붙였다.' },
-      { tag: 'NEXT', title: '다음 — 발표 후 무엇이 남나', body: '의사결정 항목과 담당·기한을 마무리 슬라이드에 모았다. 체크리스트로 요청 반영 여부를 확인한다.' }
+      { tag: 'DATA', title: '데이터 — 무엇을 근거로 삼나', body: '웹검색 출처 ' + (research.sources || []).filter(function (x) { return /^https?:/.test(x.url); }).length + '개, 수치 ' + ((research.web && research.web.figures) || []).length + '건, 첨부 ' + (research.attachments.files.length) + '건을 썼다. 빠진 수치는 담당자에게 확인한다.' },
+      { tag: 'MESSAGE', title: '메시지 — 결론이 한 문장으로 말되나', body: spec.title + ' — ' + (spec.purpose.label) + '. 제목만 읽어도 결론이 이어지는지 확인한다.' },
+      { tag: 'NEXT', title: '다음 — 발표 후 무엇이 남나', body: '결정할 일은 마무리 슬라이드에 모았다. 담당과 기한을 회의에서 채운다.' }
     ];
     return { type: 'cards', cols: 3, eyebrow: 'CHECK', title: '보고 전에 이 세 가지를 점검한다', cards: cards };
   }
@@ -1654,7 +1861,7 @@
     if (spec.purpose.id === 'campaign') {
       actions = [
         { title: '데이터 확보', body: 'POS·멤버십·SNS 지표 담당자를 지정해 도달·참여·전환·재방문 실측값을 모은다.' },
-        { title: 'KPI 기준 확정', body: '4개 KPI의 목표치와 기준선을 합의하고 슬라이드 3의 측정표에 채워 넣는다.' },
+        { title: 'KPI 기준 확정', body: '4개 KPI의 목표치와 기준선을 합의하고 측정 지표 표에 채워 넣는다.' },
         { title: '4주 리뷰 일정', body: '출시 4주 차 점검 회의와 리포트 양식을 지금 캘린더에 고정한다.' }
       ];
       return { type: 'closing', eyebrow: 'NEXT STEP', title: '오늘 결정할 3가지 — 데이터, KPI, 점검 주기', subtitle: '측정 체계를 먼저 고정하면 4주 뒤 성과 리뷰가 숫자로 끝난다.', actions: actions };
@@ -1663,22 +1870,22 @@
       var an = compareAnalysis(research);
       actions = [
         { title: '지표 기준 통일', body: '기준 연도와 단위를 고정하고 직원 수·매출처럼 연도가 다른 지표에는 주석을 붙인다.' },
-        { title: '추가 지표 확보', body: '메모리 점유율·설비투자·HBM 매출 등 공개 지표를 더해 규모·수익성 외 경쟁력까지 확인한다.' },
+        { title: '추가 지표 확보', body: '점유율·투자액·고객 지표 등 업종에 맞는 공개 지표를 더해 규모·수익성 외 경쟁력까지 확인한다.' },
         { title: '의사결정 연결', body: '비교를 협력·투자·벤치마킹 중 어떤 판단에 쓸지 먼저 정하고 실행 과제를 붙인다.' }
       ];
-      return { type: 'closing', eyebrow: 'NEXT STEP', title: '비교의 결론 — 누가 크냐보다 어디에 강한가로 판단한다', subtitle: an.targets.slice(0, 2).join('와 ') + '는 규모와 수익성이 서로 다른 강점을 가진다.', actions: actions };
+      return { type: 'closing', eyebrow: 'NEXT STEP', title: '비교의 결론 — 누가 크냐보다 어디에 강한가로 판단한다', subtitle: wa(an.targets[0]) + ' ' + an.targets[1] + '의 규모·수익성·성장성을 나눠서 판단한다.', actions: actions };
     }
     if (research.attachments && research.attachments.tables.length) {
-      var tb = research.attachments.tables[0], sm = tb.summary || {};
+      var sm = bestTable(research.attachments).summary || null;
       actions = [
-        { title: '기준선 고정', body: '합계 ' + (sm.sum ? fmt(sm.sum, 0) : '-') + '·평균 ' + (sm.avg ? fmt(sm.avg, 1) : '-') + '을 기준선으로 저장하고 원본 행을 대조한다.' },
-        { title: '개선안 실행', body: '상위 지점 벤치마크와 하위 지점 집중 지원을 7월 안에 시작한다.' },
-        { title: '점검 일정', body: '매월 같은 표로 추이와 격차를 확인하고 분기 목표를 재설정한다.' }
+        { title: '기준선 고정', body: (sm ? (sm.isRate ? '' : '합계 ' + fmt(sm.sum, 0) + ', ') + '평균 ' + fmt(sm.avg, 1) + josa(fmt(sm.avg, 1), '을', '를') : '첨부 표의 값을') + ' 기준선으로 삼고 원본과 대조한다.' },
+        { title: '개선안 실행', body: '먼저 시작할 개선안을 고르고 담당과 시작일을 정한다.' },
+        { title: '점검 일정', body: '같은 표로 다시 집계할 날짜를 정하고 목표를 조정한다.' }
       ];
-      return { type: 'closing', eyebrow: 'NEXT STEP', title: '오늘 결정할 3가지 — 기준선, 개선안, 점검 일정', subtitle: '첨부 자료의 실제 수치를 기준선으로 삼아 다음 분기까지 추적한다.', actions: actions };
+      return { type: 'closing', eyebrow: 'NEXT STEP', title: '오늘 결정할 3가지 — 기준선, 개선안, 점검 일정', subtitle: '첨부 자료의 실제 수치를 기준선으로 삼아 계속 추적한다.', actions: actions };
     }
     actions = [
-      { title: '데이터 확보', body: '공개 자료에서 빠진 내부 수치(매출·비용·전환)를 담당자에게 요청해 빈칸을 채운다.' },
+      { title: '데이터 확보', body: '빠진 수치를 담당자에게 요청해 빈칸을 채운다.' },
       { title: '우선순위 확정', body: '실행 과제 1~3의 담당과 기한을 정해 다음 회의에서 확인한다.' },
       { title: '점검 지표 지정', body: '같은 지표로 일정 주기마다 점검하고 확장·수정 여부를 결정한다.' }
     ];
@@ -1692,12 +1899,15 @@
       var phrase = item.keyword;
       var present = slides.some(function (sl) { return SD.slideText(sl).indexOf(phrase) >= 0; });
       if (present) return;
-      var body = phraseBody(phrase, spec);
+      /* 자료에 관련 문장이 있으면 그것을 쓰고, 없으면 '채워야 할 칸'임을 분명히 적는다 */
+      var hit = sectionFor(phrase, research, true);
+      var body = hit ? cut(trim(hit.lead), 120) : phraseBody(phrase, spec);
+      item.placeholder = !hit;
       /* 카드 슬라이드에 카드 추가 */
       for (var i = 0; i < slides.length; i++) {
         var sl = slides[i];
         if (sl.type === 'cards' && sl.cards && sl.cards.length < 4) {
-          sl.cards.push({ tag: '요청 항목', no: sl.cards.length + 1, title: phrase, body: body, foot: '프롬프트 필수 항목' });
+          sl.cards.push({ tag: '요청 항목', no: sl.cards.length + 1, title: phrase, body: body, foot: hit ? '출처: ' + (hit.provider || '자료') : '내용 입력 필요' });
           sl.cols = sl.cards.length >= 3 ? (sl.cards.length === 4 ? 2 : 3) : 2;
           return;
         }
@@ -1725,42 +1935,78 @@
     });
   }
   function phraseBody(phrase, spec) {
-    if (/(일정|기간|개월|주|분기|로드맵|타임라인)/.test(phrase)) return '요청하신 ' + phrase + ' 조건을 실행 단계와 점검 일정에 반영해 담당·기한을 명시한다.';
-    if (/(예산|비용|원|억|만)/.test(phrase)) return '요청하신 ' + phrase + ' 조건을 항목별 비용과 우선순위에 반영해 실행안을 조정한다.';
-    if (/(채널|sns|인스타|네이버|유튜브|앱|매장|오프라인)/i.test(phrase)) return '요청하신 ' + phrase + ' 채널을 실행 항목에 포함해 채널별 역할과 지표를 정리한다.';
-    return '요청하신 ' + phrase + ' 항목을 보고서의 핵심 요구사항으로 반영해 결론과 실행안에 명시한다.';
+    var ask = '실제 내용과 담당자를 적는다.';
+    if (/(일정|기간|개월|\d\s*주|분기|로드맵|타임라인)/.test(phrase)) ask = '시작일·마감일·담당자를 적는다.';
+    else if (/(예산|비용|\d\s*(?:원|억|만))/.test(phrase)) ask = '항목별 금액과 우선순위를 적는다.';
+    else if (/(채널|sns|인스타|네이버|유튜브)/i.test(phrase)) ask = '채널별 역할과 지표를 적는다.';
+    return '제공된 자료에 이 내용이 없다. ' + ask;
+  }
+  /** 항목 이름과 가장 관련 있는 자료 문단. strict 면 핵심어가 실제로 들어 있어야 한다 */
+  function sectionFor(item, research, strict) {
+    var words = String(item || '').split(/[\s·,/()]+/).map(function (w) { return w.replace(/(?:은|는|이|가|을|를|의|과|와|및)$/, ''); }).filter(function (w) { return w.length >= 2 && !/^(현황|분석|개요|소개|내용|정리|방안|계획|결과|포함)$/.test(w); });
+    var best = null, bs = 0;
+    (research.sections || []).forEach(function (x) {
+      var sc = 0;
+      words.forEach(function (w) { if ((x.heading || '').indexOf(w) >= 0) sc += 3; else if ((x.lead || '').indexOf(w) >= 0) sc += 1; });
+      if (sc > bs) { bs = sc; best = x; }
+    });
+    return best && (!strict || bs >= Math.min(3, words.length)) ? best : null;
   }
 
-  function outlineSlide(item, idx, spec, research) {
+  /** 문장 앞부분의 주어만 떼어 카드 제목으로 쓴다: '전체 예산은 1억…' → '전체 예산' */
+  function subjectOf(sent, i) {
+    var m = String(sent).match(/^(.{2,18}?)(?:에서는|에는|부터|까지|은|는|이|가|에|도)\s/);
+    return m ? m[1] : '확인한 내용 ' + (i + 1);
+  }
+  function figureIn(sent) {
+    var m = String(sent).match(/(?:\d[\d,.]*\s*(?:조|억|천|백|십|만)+\s*)+(?:\d[\d,.]*\s*(?:천|만)?\s*)*(?:원|달러|명|개|건)|\d[\d,.]*\s*(?:%|％|원|달러|명|개|건|배|주|개월|일|분|시간|회|곳)/);
+    return m ? trim(m[0]) : '';
+  }
+
+  function outlineSlide(item, idx, spec, research, used) {
+    function fresh(sl) { return sl && !(used || []).some(function (u) { return sameContent(sl, u); }); }
     var an = compareAnalysis(research);
     var isChart = /(현황|추이|동향|시장|규모|지표|데이터|실적)/.test(item);
-    var isTable = /(비교|표|경쟁|차이|지표)/.test(item) && !isChart;
+    var isTable = (/(비교|경쟁|차이|지표)/.test(item) || asksTable(item)) && !isChart;
     var isPlan = /(일정|로드맵|계획|실행|추진|전략|제언|개선)/.test(item);
     var itemText = cut(item, 26);
-    if (isPlan) {
-      var tl = mkTimeline(spec, research);
+    /* 항목 이름과 바로 맞는 자료 문단이 있으면 그것을 먼저 쓴다 */
+    var direct = sectionFor(item, research, true);
+    if (direct && !an) {
+      var sents = [direct.lead].concat(direct.bullets || []).join(' ').split(/(?<=[.!?。])\s+/).map(trim).filter(function (x) { return x.length >= 6; }).slice(0, 3);
+      if (sents.length >= 2) {
+        var ds = { type: 'cards', cols: sents.length, eyebrow: 'OUTLINE ' + pad2(idx + 1), title: cut(itemText + ' — 자료에서 ' + sents.length + '가지를 확인했다', 46),
+          cards: sents.map(function (x, i) { return { tag: '확인 ' + pad2(i + 1), title: cut(subjectOf(x, i), 20), metric: figureIn(x), body: cut(x, 160), foot: '출처: ' + (direct.provider || '자료') }; }) };
+        if (fresh(ds)) return ds;
+      }
+    }
+    var tl = isPlan ? mkTimeline(spec, research) : null;
+    if (fresh(tl)) {
       tl.eyebrow = 'OUTLINE ' + pad2(idx + 1);
       tl.title = cut(itemText + ' — 실행 단계와 점검 기준으로 정리한다', 46);
       return tl;
     }
     if (isTable && an) {
       var tb = mkCompareTable(spec, research, an);
-      if (tb) { tb.eyebrow = 'OUTLINE ' + pad2(idx + 1); tb.title = cut(itemText + ' — 핵심 지표 ' + tb.table.rows.length + '개를 비교한다', 46); return tb; }
+      if (fresh(tb)) { tb.eyebrow = 'OUTLINE ' + pad2(idx + 1); tb.title = cut(itemText + ' — 핵심 지표 ' + tb.table.rows.length + '개를 비교한다', 46); return tb; }
     }
     if (isChart) {
       var ch = mkChartSlide(spec, research, '');
-      if (ch) { ch.eyebrow = 'OUTLINE ' + pad2(idx + 1); ch.title = cut(itemText + ' — ' + ch.title, 46); return ch; }
+      if (fresh(ch)) { ch.eyebrow = 'OUTLINE ' + pad2(idx + 1); ch.title = cut(itemText + ' — ' + ch.title, 46); return ch; }
     }
     var cards = artifactDrivenCardSet(spec, research);
     if (cards && cards.length >= 2) {
-      return { type: 'cards', cols: 2, eyebrow: 'OUTLINE ' + pad2(idx + 1), title: cut(itemText + ' — 공개 자료와 확인된 수치로 정리한다', 46), cards: cards };
+      var cs = { type: 'cards', cols: 2, eyebrow: 'OUTLINE ' + pad2(idx + 1), title: cut(itemText + ' — 자료에서 확인된 내용으로 정리한다', 46), cards: cards };
+      if (fresh(cs)) return cs;
     }
-    var sec = (research.sections || [])[idx % Math.max(1, research.sections.length)];
+    var alt = mkFillerSlides(spec, research).filter(function (x) { return x.type === 'cards' && x.eyebrow === 'EVIDENCE' && fresh(x); })[0];
+    if (alt) { alt.eyebrow = 'OUTLINE ' + pad2(idx + 1); alt.title = cut(itemText + ' — 자료에서 확인된 내용으로 정리한다', 46); return alt; }
+    var sec = direct;
     return {
-      type: 'cards', cols: 2, eyebrow: 'OUTLINE ' + pad2(idx + 1), title: cut(itemText + ' — ' + spec.purpose.label + '의 핵심 관점', 46),
+      type: 'cards', cols: 2, eyebrow: 'OUTLINE ' + pad2(idx + 1), title: cut(itemText + ' — 확인할 질문부터 정리한다', 46), needsInput: !sec,
       cards: [
-        { tag: '관점', title: itemText, body: sec ? cut(trim(sec.lead), 160) : '요청하신 목차 항목 "' + itemText + '"을 기준으로 현황·근거·실행안을 정리한다.', foot: sec ? '출처: ' + (sec.provider || '위키백과') : '요청 목차' },
-        { tag: '실행', title: '확인할 질문', body: '이 항목에서 확인해야 할 수치·원인·담당을 한 줄씩 정리해 다음 항목으로 넘긴다.', foot: '요청 목차' }
+        { tag: '관점', title: itemText, body: sec ? cut(trim(sec.lead), 160) : itemText + '에 대한 자료가 아직 없다. 현황 수치와 근거를 이 칸에 적는다.', foot: sec ? '출처: ' + (sec.provider || '위키백과') : '요청 목차' },
+        { tag: '실행', title: '확인할 질문', body: itemText + '에서 확인할 수치·원인·담당을 한 줄씩 적는다.', foot: '요청 목차' }
       ]
     };
   }
@@ -1773,7 +2019,7 @@
     /* 요구사항 체크리스트 분해 */
     var reqs = [];
     reqs.push('핵심 주제: "' + spec.topic + '"');
-    reqs.push('슬라이드 장수: ' + spec.slideCount + '장');
+    reqs.push('슬라이드 장수: ' + (spec.requestedCount || spec.slideCount) + '장' + (spec.requestedCount && spec.requestedCount !== spec.slideCount ? ' (한 번에 ' + MIN_SLIDES + '~' + MAX_SLIDES + '장까지 만들 수 있어 ' + spec.slideCount + '장으로 조정)' : ''));
     if (spec.compare.length >= 2) reqs.push('비교 대상: ' + spec.compare.join(' vs '));
     reqs.push('목적: ' + spec.purpose.label + ' · 청중: ' + spec.audience.label + ' · 톤: ' + spec.tone);
     spec.mustInclude.forEach(function (m) { reqs.push('필수 포함: ' + m.keyword); });
@@ -1788,6 +2034,8 @@
     var N = spec.slideCount;
     var cover = mkCover(spec, research);
     var closing = mkClosing(spec, research);
+    /* 장수를 따로 말하지 않았는데 목차가 더 많으면 목차에 맞춰 늘린다 */
+    if (!spec.requestedCount && spec.outline.length + 2 > N) { N = Math.min(MAX_SLIDES, spec.outline.length + 2); spec.slideCount = N; }
     var contentCount = Math.max(1, N - 2);
 
     var pool = [];
@@ -1850,46 +2098,42 @@
       ].filter(Boolean);
     }
 
+    var photos = mkPhotoSlides(spec, research);
+    if (photos.length) pool.splice(Math.min(2, pool.length), 0, photos[0]);
+    pool = pool.concat(photos.slice(1));
+
     /* 지정 목차가 있으면 목차 슬라이드를 앞에 배치 */
     var outlineSlides = [];
     if (spec.outline && spec.outline.length) {
-      spec.outline.forEach(function (item, i) { outlineSlides.push(outlineSlide(item, i, spec, research)); });
+      spec.outline.forEach(function (item, i) { outlineSlides.push(outlineSlide(item, i, spec, research, outlineSlides)); });
       log('지정 목차 ' + spec.outline.length + '개 — 항목별 슬라이드로 반영');
     }
 
     var content = [];
+    /* 이미 넣은 슬라이드와 내용이 겹치면 넣지 않는다 */
+    function addFresh(x) {
+      if (content.length < contentCount && !content.some(function (c) { return sameContent(x, c); })) content.push(x);
+    }
     if (outlineSlides.length) {
       /* 목차가 있으면: kpi 1장(있으면) + 목차 슬라이드 + 나머지 풀 */
       var kpiFirst = pool.filter(function (x) { return x.type === 'kpi'; })[0];
-      if (kpiFirst) content.push(kpiFirst);
+      if (kpiFirst && outlineSlides.length < contentCount) content.push(kpiFirst);
       outlineSlides.forEach(function (x) { content.push(x); });
-      pool.forEach(function (x) { if (x !== kpiFirst && content.length < contentCount) content.push(x); });
+      pool.forEach(function (x) { if (x !== kpiFirst) addFresh(x); });
     } else {
-      pool.forEach(function (x) { if (content.length < contentCount) content.push(x); });
+      pool.forEach(addFresh);
     }
-    /* 부족하면 필러로 채운다 */
+    /* 부족하면 아직 안 쓴 자료로 채운다. 같은 말을 반복해 장수를 맞추지는 않는다 */
+    if (content.length < contentCount) mkFillerSlides(spec, research).forEach(addFresh);
+    /* 장수를 직접 말했으면, 사람이 채울 질문 슬라이드를 넣는다 (서로 다른 내용 · 점검표에 '채워야 할 칸'으로 표시) */
+    if (content.length < contentCount && spec.requestedCount) {
+      var before = content.length;
+      mkQuestionSlides(spec).forEach(addFresh);
+      if (content.length > before) log('자료가 부족한 ' + (content.length - before) + '장은 직접 채울 질문 슬라이드로 넣었습니다', 'warn');
+    }
     if (content.length < contentCount) {
-      var poolKeys = {};
-      content.forEach(function (x) { poolKeys[x.type + '|' + x.title] = 1; });
-      mkFillerSlides(spec, research).forEach(function (x) {
-        if (content.length < contentCount && !poolKeys[x.type + '|' + x.title]) { content.push(x); poolKeys[x.type + '|' + x.title] = 1; }
-      });
-    }
-    /* 그래도 부족하면 반복 변형 필러 */
-    var extraVariants = 0;
-    while (content.length < contentCount) {
-      extraVariants += 1;
-      var cards = artifactDrivenCardSet(spec, research);
-      var t = extraVariants === 1 ? '실행 전 점검 — 데이터·이해관계자·일정' : ('추가 점검 포인트 ' + extraVariants);
-      content.push({
-        type: 'cards', cols: 3, eyebrow: 'CHECK',
-        title: cut(t, 46),
-        cards: [
-          { tag: 'DATA', title: '데이터 확인', body: '사용한 수치의 출처와 기준 연도를 다시 확인하고 빠진 항목은 담당자에게 요청한다.' },
-          { tag: 'OWNER', title: '담당·이해관계자', body: '실행 과제마다 담당자와 승인자를 지정해 회의 종료 전에 확정한다.' },
-          { tag: 'SCHEDULE', title: '일정·점검 주기', body: '같은 지표로 점검할 날짜와 보고 양식을 정해 다음 회의에 연결한다.' }
-        ]
-      });
+      spec.shortReason = '자료가 부족해 ' + (contentCount - content.length) + '장을 줄였다. 자료를 첨부하거나 웹 조사를 켜면 늘릴 수 있다';
+      log('자료 부족 — 같은 내용을 반복하지 않고 ' + (content.length + 2) + '장으로 마쳤습니다', 'warn');
     }
     content = content.slice(0, contentCount);
 
@@ -1905,8 +2149,9 @@
       tone: spec.tone,
       year: spec.year || String(today().y),
       date: today().dot,
-      author: '박영준',
-      footer: cut(spec.title, 60) + ' · SnapDeck Studio 4-Agent Pipeline',
+      author: spec.author || '',
+      branding: spec.branding !== false,
+      footer: cut(spec.title, 60),
       themeId: spec.themeId || 'burgundy',
       slides: slides,
       sources: research.sources,
@@ -1922,7 +2167,7 @@
     log('문체 점검 — AI 상투어 ' + countCliché(slides).length + '건 · 결론형 Action Title ' + actionTitleCount(slides) + '/' + content.length + '장', 'ok');
 
     var ms = Date.now() - t0;
-    emit('agent-done', { agent: 'writer', ms: ms, summary: slides.length + '장 구성 · 요구사항 ' + reqs.length + '개 반영 · 금지 표현 0건' });
+    emit('agent-done', { agent: 'writer', ms: ms, summary: slides.length + '장 구성 · 요구사항 ' + reqs.length + '개 확인 · 상투어 ' + countCliché(slides).length + '건' });
     return deck;
   }
 
@@ -1930,6 +2175,7 @@
     if (sl.type === 'cover') return '표지';
     if (sl.type === 'kpi') return 'KPI 요약';
     if (sl.type === 'cards') return (sl.cols === 3 || (sl.cards && sl.cards.length === 3 && sl.cols !== 2)) ? '3열 카드' : '2열 카드';
+    if (sl.type === 'photo') return '사진';
     if (sl.type === 'chart') return '차트+인사이트';
     if (sl.type === 'table') return '비교표';
     if (sl.type === 'timeline') return '타임라인';
@@ -1949,7 +2195,7 @@
     /* 슬라이드 정규화: 레이아웃이 성립하도록 개수·형식 보정 */
     deck.slides.forEach(function (sl, i) {
       if (sl.type === 'cards') {
-        if (!sl.cards || sl.cards.length < 2) { sl.type = 'kpi'; sl.kpis = sl.kpis || []; }
+        if (!sl.cards) sl.cards = [];
         if (sl.cards && sl.cards.length === 3 && !sl.cols) sl.cols = 3;
       }
       if (sl.type === 'kpi' && (!sl.kpis || sl.kpis.length < 3)) {
@@ -2038,25 +2284,43 @@
       '표지·본문에 주제어 "' + head + '" 사용');
 
     /* 2) 슬라이드 장수 */
-    add('count', '요청 슬라이드 ' + spec.slideCount + '장 → 생성 ' + slides.length + '장', slides.length === spec.slideCount ? 'pass' : 'note',
-      '요청 ' + spec.slideCount + '장 / 실제 ' + slides.length + '장');
+    var want = spec.requestedCount || spec.slideCount;
+    add('count', (spec.requestedCount ? '요청 ' : '기본 ') + '슬라이드 ' + want + '장 → 생성 ' + slides.length + '장', slides.length === want ? 'pass' : 'note',
+      slides.length === want ? '장수 일치' : (deck.countEdited ? '직접 장수를 바꿨다' : (want > MAX_SLIDES || want < MIN_SLIDES ? '한 번에 ' + MIN_SLIDES + '~' + MAX_SLIDES + '장까지 만들 수 있다. ' : '') + (spec.shortReason || '')));
+
+    /* 2-1) 같은 내용 반복 */
+    var dup = duplicatePairs(slides);
+    add('duplicate', dup.length ? '내용이 겹치는 슬라이드 ' + dup.length + '쌍' : '내용이 겹치는 슬라이드 없음', dup.length ? 'note' : 'pass',
+      dup.length ? dup.slice(0, 4).map(function (d) { return d[0] + '번·' + d[1] + '번'; }).join(', ') : '카드·표·차트 내용을 서로 대조');
+
+    /* 2-2) 요청한 형식 */
+    [['wantsChart', 'chart', '차트'], ['wantsTable', 'table', '표'], ['wantsTimeline', 'timeline', '일정·로드맵']].forEach(function (w) {
+      if (!spec[w[0]]) return;
+      var has = slides.some(function (x) { return x.type === w[1]; });
+      add('form-' + w[1], '요청 형식 — ' + w[2], has ? 'pass' : 'missing', has ? w[2] + ' 슬라이드 있음' : '넣을 자료가 없어 만들지 못했다');
+    });
+    /* 2-3) 사람이 채워야 할 칸 */
+    var blanks = [];
+    slides.forEach(function (x, i) { if (x.needsInput || /제공된 자료에 이 내용이 없다|자료가 아직 없다/.test(SD.slideText(x))) blanks.push(i + 1); });
+    if (blanks.length) add('blank', '직접 채워야 할 칸이 있는 슬라이드 ' + blanks.length + '장', 'note', blanks.join(', ') + '번 — 자료에 없는 내용은 지어내지 않고 비워 두었다');
 
     /* 3) 비교 대상 */
     if (spec.compare.length >= 2) {
       var tgtOk = spec.compare.every(function (t) { return allText.indexOf(t) >= 0; });
-      add('compare', '비교 대상 ' + spec.compare.join(' vs ') + ' 각각 분석·비교표 반영', tgtOk ? 'pass' : 'missing',
-        '비교 지표 ' + ((research.compare && research.compare.rows.length) || 0) + '개 · 대상별 카드·비교표·차트에 등장');
+      add('compare', '비교 대상 ' + spec.compare.join(' vs ') + ' 각각 분석·비교표 반영', !tgtOk ? 'missing' : (((research.compare && research.compare.rows.length) || 0) ? 'pass' : 'note'),
+        ((research.compare && research.compare.rows.length) ? '' : '비교할 공개 수치를 찾지 못했다 · ') + '비교 지표 ' + ((research.compare && research.compare.rows.length) || 0) + '개');
     }
 
     /* 4) 필수 포함 */
     (spec.mustInclude || []).forEach(function (m, i) {
       var ok = allText.indexOf(m.keyword) >= 0;
-      add('must' + i, '필수 포함 — "' + cut(m.keyword, 26) + '"', ok ? 'pass' : 'missing', ok ? '본문에 "' + m.keyword + '" 반영' : '누락');
+      var empty = ok && m.placeholder && slides.some(function (x) { return (x.cards || x.actions || []).some(function (c) { return c.title === m.keyword && /제공된 자료에 이 내용이 없다/.test(c.body || ''); }) || (x.bullets || x.insights || []).some(function (b) { return /제공된 자료에 이 내용이 없다/.test(b) && b.indexOf(m.keyword) >= 0; }); });
+      add('must' + i, '필수 포함 — "' + cut(m.keyword, 26) + '"', !ok ? 'missing' : (empty ? 'note' : 'pass'), empty ? '자료에 없어 칸만 마련했다 — 내용을 채워야 한다' : ok ? '본문에 "' + m.keyword + '" 반영' : '누락');
     });
 
     /* 5) 지정 목차 */
     (spec.outline || []).forEach(function (o, i) {
-      var ok = titles.some(function (t) { return t.indexOf(o) >= 0; });
+      var ok = titles.some(function (t) { return t.indexOf(cut(o, 26).replace(/…$/, '')) >= 0; });
       add('outline' + i, '지정 목차 ' + (i + 1) + ' — "' + cut(o, 26) + '"', ok ? 'pass' : 'missing', ok ? '해당 제목의 슬라이드로 구성' : '제목에 반영되지 않음');
     });
 
@@ -2068,15 +2332,15 @@
 
     /* 7) 금지 표현 */
     var cl = countCliché(slides);
-    add('cliche', 'AI 상투어·상투적 표현 0건', cl.length ? 'missing' : 'pass', cl.length ? cl.join(', ') : '금지 표현 목록 기준 0건');
+    add('cliche', 'AI 상투어·상투적 표현 ' + cl.length + '건', cl.length ? 'missing' : 'pass', cl.length ? cl.join(', ') : '금지 표현 목록 기준 0건');
 
     /* 8) 출처 */
     var srcUrls = (research.sources || []).filter(function (x) { return /^https?:/.test(x.url); });
     var webTried = !!(research.web && research.web.attempted);
-    if (spec.useWeb !== false && (webTried || (research.attachments.files || []).length)) {
-      add('source', '실제 자료·출처 확보 — URL ' + srcUrls.length + '개 · 수치 ' + ((research.web && research.web.figures) || []).length + '건', srcUrls.length > 0 || (research.attachments.files || []).length ? 'pass' : 'note',
-        srcUrls.slice(0, 3).map(function (x) { return x.provider + ' ' + cut(x.title, 24); }).join(' / ') || '공개 자료 없음 — 첨부/프레임으로 대체');
-    }
+    var okAtt = (research.attachments.files || []).filter(function (x) { return x.ok; }).length;
+    add('source', '근거 자료 — 웹 출처 ' + srcUrls.length + '개 · 첨부 ' + okAtt + '건', srcUrls.length + okAtt > 0 ? 'pass' : 'note',
+      srcUrls.slice(0, 3).map(function (x) { return x.provider + ' ' + cut(x.title, 24); }).join(' / ') ||
+      (okAtt ? '첨부 자료만 사용했다 (웹 출처 없음)' : (webTried ? '웹에서 자료를 찾지 못했다 — 뼈대만 만들었으니 수치를 채워야 한다' : '웹 조사를 껐고 첨부도 없다 — 뼈대만 만들었다')));
 
     /* 9) 데이터 공백 (지어내지 않음) */
     (research.gaps || []).forEach(function (g, i) {
@@ -2087,17 +2351,16 @@
     if ((research.attachments.files || []).length) {
       var af = research.attachments.files;
       var okFiles = af.filter(function (f) { return f.ok; }).length;
-      var used = (research.attachments.stats || []).length;
-      add('attach', '첨부 파일 ' + af.length + '건 분석(' + okFiles + '건 성공) · 계산 수치 ' + used + '건 반영', okFiles === af.length ? 'pass' : 'note',
+      var used = (research.attachments.stats || []).length, nSec = (research.attachments.docSections || []).length, nImg = slides.filter(function (x) { return x.type === 'photo'; }).length;
+      add('attach', '첨부 파일 ' + af.length + '건 분석(' + okFiles + '건 성공) · 계산 수치 ' + used + '건' + (nSec ? ' · 문서 문단 ' + nSec + '개' : '') + (nImg ? ' · 사진 ' + nImg + '장' : ''), okFiles === af.length ? 'pass' : 'note',
         af.map(function (f) { return f.name + (f.ok ? '' : ' (실패: ' + f.error + ')'); }).join(', '));
     }
 
     /* 11) 디자인 통일 */
     var th = SD.themeFor(deck.themeId);
-    var oneTheme = true;
     var okGeo = geo.overflows.length === 0 && geo.overlaps.length === 0 && geo.bounds.length === 0;
     add('design', '디자인 통일 — 테마 1종(' + th.name + ') · 폰트 ' + th.head + '/' + th.body + ' · 넘침 ' + geo.overflows.length + ' · 겹침 ' + geo.overlaps.length + ' · 경계 이탈 ' + geo.bounds.length,
-      okGeo && oneTheme ? 'pass' : 'missing',
+      okGeo ? 'pass' : 'missing',
       '레이아웃 ' + Object.keys(design.layoutCount || {}).length + '종 자동 매칭 · 포인트 #' + th.accent);
 
     /* 12) 단위·용어 일관성 */
@@ -2106,8 +2369,9 @@
     while ((um = unitRe.exec(allText))) unitSet[um[1].replace(/[0-9,.\s]/g, '')] = 1;
     var units = Object.keys(unitSet).slice(0, 8);
     var termOk = spec.compare.length < 2 || spec.compare.every(function (t) { return allText.split(t).length - 1 >= 2; });
+    var mixPct = /[0-9]\s*%/.test(allText) && /[0-9]\s*퍼센트/.test(allText);
     add('consistency', '용어·단위 일관성 — ' + (termOk ? '대상 명칭 통일' : '명칭 확인 필요') + ' · 단위 ' + (units.join(', ') || '없음'),
-      termOk ? 'pass' : 'note', '혼용 표기 검사 통과');
+      termOk && !mixPct ? 'pass' : 'note', mixPct ? '"%"와 "퍼센트"를 섞어 썼다' : '비교 대상 이름과 % 표기를 대조');
 
     /* 13) 레이아웃 다양성 */
     var types = uniqBy(slides, function (x) { return x.type; }).map(function (x) { return layoutLabelOf(x); });
@@ -2144,6 +2408,8 @@
     if (wantedTheme === 'auto') wantedTheme = spec.themeHint || 'burgundy';
     spec.themeId = wantedTheme || 'burgundy';
     spec.useWeb = opts.useWeb !== false;
+    spec.author = cut(trim(opts.author || ''), 40);
+    spec.branding = opts.branding !== false;
 
     /* ① 자료조사 */
     var research = await researchAgent(spec, attachmentsParsed, opts, emit);
@@ -2185,13 +2451,14 @@
       kp.value = q.value; kp.unit = q.unit;
     }
     sl.edited = true;
+    if (parts[0] !== 'title') delete sl.needsInput;
     return true;
   }
 
   /* ============================================ 1장 자연어 부분 수정 */
   function slideSnapshot(sl) {
     var copy = {};
-    ['type', 'cols', 'eyebrow', 'title', 'subtitle', 'insightTitle', 'insights', 'bullets', 'kpis', 'cards', 'chart', 'table', 'timeline', 'actions', 'callout', 'source'].forEach(function (k) {
+    ['type', 'cols', 'eyebrow', 'title', 'subtitle', 'insightTitle', 'insights', 'bullets', 'kpis', 'cards', 'chart', 'table', 'timeline', 'actions', 'callout', 'source', 'caption'].forEach(function (k) {
       if (sl[k] !== undefined) copy[k] = JSON.parse(JSON.stringify(sl[k]));
     });
     return copy;
@@ -2219,7 +2486,11 @@
       sl.insights = sl.insights.slice(0, 2).map(function (b) { return shortenText(b, 46); });
       if (sl.insights.join('|') !== i4) changes.push('인사이트를 ' + sl.insights.length + '개·46자 이내로 축약');
     }
-    if (sl.cards) {
+    function track(key, msg, fn) {
+      var b = JSON.stringify(sl[key]); fn();
+      if (JSON.stringify(sl[key]) !== b) changes.push(msg);
+    }
+    if (sl.cards) track('cards', '카드 본문을 72자 이내로 축약(최대 3장)', function () {
       sl.cards = sl.cards.slice(0, 3).map(function (c) {
         var n = Object.assign({}, c);
         if (n.body) n.body = shortenText(n.body, 72);
@@ -2227,20 +2498,16 @@
         return n;
       });
       if (sl.cards.length === 3 && sl.cols === 2) sl.cols = 3;
-      changes.push('카드 본문을 72자 이내로 축약(최대 3장)');
-    }
-    if (sl.kpis) {
+    });
+    if (sl.kpis) track('kpis', 'KPI 설명을 30자 이내로 축약', function () {
       sl.kpis = sl.kpis.map(function (k) { return Object.assign({}, k, { note: k.note ? shortenText(k.note, 30) : k.note }); });
-      changes.push('KPI 설명을 30자 이내로 축약');
-    }
-    if (sl.timeline) {
+    });
+    if (sl.timeline) track('timeline', '단계 설명을 46자 이내로 축약', function () {
       sl.timeline = sl.timeline.slice(0, 4).map(function (t) { return Object.assign({}, t, { body: shortenText(t.body || '', 46) }); });
-      changes.push('단계 설명을 46자 이내로 축약');
-    }
-    if (sl.actions) {
+    });
+    if (sl.actions) track('actions', '액션 설명을 46자 이내로 축약', function () {
       sl.actions = sl.actions.slice(0, 3).map(function (a) { return Object.assign({}, a, { body: shortenText(a.body || '', 46) }); });
-      changes.push('액션 설명을 46자 이내로 축약');
-    }
+    });
     if (sl.table && sl.table.rows && sl.table.rows.length > 4) {
       sl.table.rows = sl.table.rows.slice(0, 4);
       changes.push('표 행을 4개로 축약');
@@ -2253,7 +2520,7 @@
       sl.chart.series = (sl.chart.series || []).map(function (se) { return Object.assign({}, se, { values: (se.values || []).slice(0, 6) }); });
       changes.push('차트 항목을 6개로 축약');
     }
-    if (!changes.length && sl.title) {
+    if (!changes.length && sl.title && sl.title.length > 34) {
       sl.title = shortenText(sl.title, 34);
       changes.push('제목을 34자 이내로 축약');
     }
@@ -2270,10 +2537,16 @@
         if (vals.filter(function (v) { return v !== null; }).length >= Math.max(2, Math.ceil(rows.length * 0.5))) numCols.push({ ci: ci, name: headers[ci], values: vals });
       }
       if (numCols.length) {
+        /* 빈칸을 0으로 그리지 않는다: 값이 다 있는 행만 쓰고, 크기가 크게 다른 열은 함께 넣지 않는다 */
         var nc = numCols.slice(0, 2);
-        return {
+        function top(c) { return Math.max.apply(null, c.values.map(function (v) { return Math.abs(v || 0); })); }
+        if (nc.length === 2 && (Math.max(top(nc[0]), top(nc[1])) > 10 * Math.min(top(nc[0]), top(nc[1])))) nc = nc.slice(0, 1);
+        var keep = rows.map(function (_, i) { return i; }).filter(function (i) { return nc.every(function (c) { return c.values[i] !== null; }); });
+        rows = keep.map(function (i) { return rows[i]; });
+        nc = nc.map(function (c) { return { name: c.name, values: keep.map(function (i) { return c.values[i]; }) }; });
+        if (rows.length >= 2) return {
           type: typePref || 'col', cats: rows.map(function (r) { return cut(r[0], 10); }),
-          series: nc.map(function (c) { return { name: cut(c.name, 14), values: c.values.map(function (v) { return v === null ? 0 : v; }) }; }),
+          series: nc.map(function (c) { return { name: cut(c.name, 14), values: c.values }; }),
           numFmt: '#,##0', unitNote: '단위: 표 원본 기준 · 표 데이터를 차트로 변환', title: cut(sl.title, 40), callout: null
         };
       }
@@ -2299,12 +2572,18 @@
     }
     if (pairs.length >= 2) {
       var unit = pairs[0].nv.unit;
-      var same = pairs.filter(function (p) { return p.nv.unit === unit; });
+      var same = pairs.filter(function (p) { return p.nv.kind === pairs[0].nv.kind && p.nv.cur === pairs[0].nv.cur; });
+      if (pairs[0].nv.kind === 'money') {
+        /* 조·억이 섞여 있으면 가장 큰 단위로 맞춘다 */
+        var bigU = same.map(function (p) { return p.nv; }).sort(function (a, b) { return b.scale - a.scale; })[0];
+        unit = bigU.unit;
+        same = same.map(function (p) { return { name: p.name, label: p.label, nv: { n: Math.round(p.nv.base / bigU.scale * 100) / 100, unit: unit } }; });
+      }
       if (same.length >= 2) {
         return {
           type: typePref || 'col', cats: same.slice(0, 6).map(function (p) { return p.name; }),
           series: [{ name: unit || '값', values: same.slice(0, 6).map(function (p) { return p.nv.n; }) }],
-          numFmt: unit === '조 원' ? '#,##0.0' : '#,##0', unitNote: '단위: ' + (unit || '값') + ' · 이 슬라이드의 수치를 차트로 변환', title: cut(sl.title, 40), callout: null
+          numFmt: /^조/.test(unit) ? '#,##0.0' : '#,##0', unitNote: '단위: ' + (unit || '값') + ' · 이 슬라이드의 수치를 차트로 변환', title: cut(sl.title, 40), callout: null
         };
       }
     }
@@ -2314,6 +2593,19 @@
     return null;
   }
   function readUnitOk(nv) { return nv && isFinite(nv.n) && nv.n !== 0 && nv.kind !== 'year'; }
+
+  /** 차트에 담긴 값으로만 쓰는 설명 두 줄 */
+  function chartFacts(ch) {
+    var se = (ch.series || [])[0]; if (!se) return [];
+    var ps = ch.cats.map(function (c, i) { return { c: c, v: Number((se.values || [])[i]) }; }).filter(function (p) { return isFinite(p.v); });
+    if (ps.length < 2) return [];
+    var so = ps.slice().sort(function (a, b) { return b.v - a.v; }), hi = so[0], lo = so[so.length - 1];
+    var out = ['가장 큰 값은 ' + hi.c + '(' + fmt(hi.v, 1) + '), 가장 작은 값은 ' + lo.c + '(' + fmt(lo.v, 1) + ')다'];
+    var r = ratioTxt(hi.v, lo.v);
+    if (r) out.push('두 값의 차이는 ' + r + '다');
+    if (ps.length >= 3) out.push(ps.length + '개 항목 평균은 ' + fmt(ps.reduce(function (a, p) { return a + p.v; }, 0) / ps.length, 1) + josa(fmt(ps.reduce(function (a, p) { return a + p.v; }, 0) / ps.length, 1), '이다', '다'));
+    return out;
+  }
 
   var TYPE_LABEL = { col: '세로 막대 차트', bar: '가로 막대 차트', line: '라인 차트', doughnut: '도넛 차트', pie: '파이 차트' };
 
@@ -2326,24 +2618,49 @@
     var notes = [];
     var m;
 
-    /* 제목 직접 지정 */
-    m = r.match(/제목(?:을|은)?\s*[:：]?\s*['"“]?([^'"”]+?)['"”]?(?:으로|로)?\s*(?:바꿔|변경|수정|해\s*줘|해줘)?$/);
-    if (m && /제목/.test(r)) {
+    /* 제목 직접 지정 — "제목을 'OOO'(으)로 바꿔줘" · "제목: OOO" */
+    m = r.match(/제목(?:을|은)?\s*[:：]?\s*['"“‘]([^'"”’]+)['"”’]\s*(?:으로|로)?\s*(?:바꿔|변경|수정|고쳐|해)?\s*(?:해\s*)?(?:줘|주세요)?/) ||
+      r.match(/제목(?:을|은)\s+(.+?)(?:으로|로)\s*(?:바꿔|변경|수정|고쳐|해)\s*(?:해\s*)?(?:줘|주세요)?/) ||
+      r.match(/제목\s*[:：]\s*(.+)$/);
+    var full = r;
+    if (m) {
       sl.title = cut(trim(m[1]), 46);
       applied.push('제목을 "' + sl.title + '"(으)로 변경');
+      /* 새 제목에 든 '표·차트' 같은 말이 다른 명령으로 읽히지 않게 뺀다 */
+      r = trim(r.replace(m[0], ' '));
+    }
+
+    /* 사진 설명 */
+    if (sl.type === 'photo') {
+      m = r.match(/설명(?:을|은)?\s*[:：]?\s*['"“‘]?(.+?)['"”’]?\s*(?:(?:으로|로)\s*(?:바꿔|변경|수정|적어|넣어)\s*(?:줘|주세요)?)?$/);
+      if (m) { sl.caption = cut(trim(m[1]), 220); applied.push('사진 설명을 적었습니다'); }
+      else if (r) notes.push('사진 슬라이드는 "설명: 매장 진열 모습"처럼 설명을 적거나 제목을 바꿀 수 있습니다.');
+      r = '';
     }
 
     /* 차트 유형 */
-    var wantsChart = /차트|그래프|막대|도넛|파이|라인|꺾은선/.test(r);
+    var fixed = sl.type === 'cover' || sl.type === 'closing';
+    var wantsChart = /차트|그래프|막대|도넛|파이(?!프)|꺾은선|라인\s*(?:으로|로|차트|그래프)/.test(r);
+    var wantsTbl = asksTable(r);
+    if (fixed && (wantsChart || wantsTbl)) { notes.push('표지·마무리는 차트나 표로 바꾸지 않습니다. 본문 슬라이드에서 시도해 주세요.'); wantsChart = false; wantsTbl = false; r = ''; }
     if (wantsChart) {
       var tp = /도넛/.test(r) ? 'doughnut' : (/파이/.test(r) ? 'pie' : (/라인|꺾은선|선\s*그래프/.test(r) ? 'line' : (/가로\s*막대/.test(r) ? 'bar' : 'col')));
-      if (sl.type !== 'chart' && !sl.backup) sl.backup = slideSnapshot(sl);
-      var ch = chartFromSlide(sl, research || {}, spec, tp);
+      var before = slideSnapshot(sl);
+      /* 이미 차트면 데이터는 그대로 두고 모양만 바꾼다 */
+      var ch = sl.type === 'chart' && sl.chart ? Object.assign({}, sl.chart, { type: tp }) : chartFromSlide(sl, research || {}, spec, tp);
+      if (ch && (tp === 'pie' || tp === 'doughnut')) {
+        var vals0 = (ch.series[0] || {}).values || [];
+        if (ch.series.length > 1 || vals0.some(function (v) { return v < 0; })) {
+          tp = ch.type = 'col';
+          notes.push('값이 여러 묶음이거나 마이너스가 있어 도넛·파이 대신 세로 막대로 그렸습니다.');
+        }
+      }
       if (ch) {
+        if (sl.type !== 'chart' && !sl.backup) sl.backup = before;
         var oldIns = sl.insights || sl.bullets || [];
         sl.type = 'chart';
         sl.chart = ch;
-        sl.insights = (oldIns.length ? oldIns : ['차트로 변환한 수치의 기준과 출처는 아래 각주에 표시했다', '수치가 가장 큰 항목부터 우선순위를 정한다']).slice(0, 3).map(function (x) { return shortenText(x, 60); });
+        sl.insights = (oldIns.length ? oldIns : chartFacts(ch)).slice(0, 3).map(function (x) { return shortenText(x, 60); });
         sl.insightTitle = '인사이트';
         if (!sl.callout) sl.callout = ch.callout || undefined;
         sl.source = ch.unitNote || sl.source || '';
@@ -2354,7 +2671,7 @@
     }
 
     /* 표로 전환 */
-    if (!wantsChart && /표|테이블|비교표/.test(r)) {
+    if (!wantsChart && wantsTbl) {
       if (sl.type === 'table') notes.push('이미 표 슬라이드입니다.');
       else {
         var rows2 = [], headers2 = [], made = false;
@@ -2377,7 +2694,7 @@
           var oldI = sl.insights || sl.bullets || [];
           sl.type = 'table';
           sl.table = { headers: headers2, rows: rows2.slice(0, 6), weights: [1.2].concat(new Array(Math.max(0, headers2.length - 1)).fill(1)), note: '이 슬라이드의 내용을 표로 변환' };
-          sl.insights = (oldI.length ? oldI : ['표의 수치는 원본 슬라이드와 연구 자료에서 그대로 옮겼다']).slice(0, 2).map(function (x) { return shortenText(x, 60); });
+          sl.insights = (oldI.length ? oldI : ['앞 슬라이드의 내용을 그대로 표로 옮겼다']).slice(0, 2).map(function (x) { return shortenText(x, 60); });
           sl.insightTitle = '해석';
           applied.push('표(비교표) 레이아웃으로 변환 — ' + rows2.length + '행 × ' + headers2.length + '열');
         } else {
@@ -2387,7 +2704,7 @@
     }
 
     /* 레이아웃 전환 */
-    if (/레이아웃|2열|3열|2단|3단|카드|격자|구성|바꿔|전환/.test(r) && !wantsChart && !/표|테이블/.test(r)) {
+    if (/레이아웃|2열|3열|2단|3단|카드|격자|구성|바꿔|전환/.test(r) && !wantsChart && !wantsTbl) {
       if (/2열|2단|두\s*칸|투컬럼/.test(r) && sl.type === 'cards') {
         sl.cols = 2; applied.push('카드 그리드를 2열로 변경 (내용 유지)');
       } else if (/3열|3단|세\s*칸|쓰리컬럼/.test(r) && sl.type === 'cards') {
@@ -2421,10 +2738,16 @@
       }
     }
 
+    /* 되돌리기 안내: 저장해 둔 이전 모양은 '실행 취소'로 돌아간다 */
     /* 줄이기 / 간결 */
     if (/줄여|짧게|간결|핵심만|축약|다듬|요약해/.test(r)) {
-      var changes = shrinkSlide(sl);
-      applied = applied.concat(changes);
+      if (/제목/.test(r) && !m) {
+        var st = shortenText(sl.title || '', 28);
+        if (st !== sl.title) { sl.title = st; applied.push('제목을 28자 이내로 줄임'); } else notes.push('제목이 이미 짧습니다.');
+      } else {
+        var changes = shrinkSlide(sl);
+        if (changes.length) applied = applied.concat(changes); else notes.push('이미 짧아서 더 줄일 내용이 없습니다.');
+      }
     }
 
     /* 내용 보강 / 추가 */
@@ -2451,11 +2774,14 @@
           } else notes.push('추가할 자료를 찾지 못했습니다.');
         }
       } else if (sl.type === 'chart' && sl.insights && sl.insights.length < 3) {
-        sl.insights.push('출처와 기준 연도를 함께 확인한 뒤 의사결정에 연결한다');
-        applied.push('인사이트 1개 추가');
+        var cf = chartFacts(sl.chart || { cats: [] }).filter(function (x) { return sl.insights.indexOf(x) < 0; })[0];
+        if (cf) { sl.insights.push(cf); applied.push('인사이트 1개 추가 — 차트 값으로 계산'); }
+        else notes.push('차트에서 더 뽑을 내용이 없습니다.');
       } else if (sl.type === 'table' && sl.insights && sl.insights.length < 3) {
-        sl.insights.push('표의 우위·격차는 공개 수치로 직접 계산한 값이다');
-        applied.push('해석 1개 추가');
+        var tc = chartFromSlide({ table: sl.table, title: sl.title }, {}, spec, 'col');
+        var tf = tc && sl.table && tc.cats.length === sl.table.rows.length ? chartFacts(tc).filter(function (x) { return sl.insights.indexOf(x) < 0; })[0] : '';
+        if (tf) { sl.insights.push(cut(tc.series[0].name + ': ' + tf, 92)); applied.push('해석 1개 추가 — 표 값으로 계산'); }
+        else notes.push('표에서 더 뽑을 내용이 없습니다.');
       } else if (sl.type === 'timeline' && sl.timeline && sl.timeline.length < 4) {
         sl.timeline.push({ when: 'STEP ' + pad2(sl.timeline.length + 1), title: '확장·재점검', body: '결과를 반영해 다음 사이클의 목표와 우선순위를 조정한다.' });
         applied.push('타임라인 단계 1개 추가');
@@ -2465,13 +2791,11 @@
     }
 
     if (!applied.length && !notes.length) {
-      /* 자연어 의도 추정: 기본은 핵심 축약 */
-      var ch3 = shrinkSlide(sl);
-      applied = ch3.length ? ch3 : [];
-      if (!applied.length) notes.push('요청을 해석하지 못했습니다. "핵심만 남기고 텍스트 줄여줘", "막대 차트 추가해줘", "레이아웃 바꿔줘"처럼 입력해 보세요.');
+      /* 알아듣지 못한 요청으로 내용을 마음대로 바꾸지 않는다 */
+      notes.push('요청을 이해하지 못해 바꾸지 않았습니다. "핵심만 남기고 줄여줘", "막대 차트로", "표로 바꿔줘", "제목을 \'새 제목\'으로 바꿔줘"처럼 적어 주세요.');
     }
     sl.revisions = sl.revisions || [];
-    sl.revisions.push({ at: new Date().toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' }), request: r, applied: applied, notes: notes });
+    sl.revisions.push({ at: new Date().toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' }), request: full, applied: applied, notes: notes });
     return { ok: applied.length > 0, applied: applied, note: notes.join(' '), slide: sl };
   }
 
@@ -2481,6 +2805,7 @@
     if (!sl) return { ok: false, note: '슬라이드를 찾을 수 없습니다.' };
     spec = spec || deck.spec || {};
     research = research || {};
+    var before = JSON.stringify(slideSnapshot(sl));
     sl.regen = (sl.regen || 0) + 1;
     var k = sl.regen;
     var old = sl.title;
@@ -2494,13 +2819,14 @@
       sl.subtitle = cut(subs[(k - 1) % subs.length], 84);
       note = '표지 부제를 다른 각도로 교체했습니다.';
     } else if (sl.type === 'closing') {
-      var titles = ['오늘 결정할 3가지 — 데이터, 우선순위, 점검 지표', '다음 회의까지 끝낼 3가지 — 기준선, 실행안, 추적 표'];
-      sl.title = titles[(k - 1) % titles.length];
+      var names = (sl.actions || []).map(function (a) { return cut(a.title, 10); }).slice(0, 3).join(', ');
+      var titles = ['다음 회의까지 끝낼 ' + (sl.actions || []).length + '가지 — ' + names, '오늘 결정할 ' + (sl.actions || []).length + '가지 — ' + names];
+      sl.title = cut(titles[(k - 1) % titles.length], 46);
       note = '마무리 메시지를 다른 표현으로 교체했습니다.';
     } else if (sl.type === 'kpi') {
       var wk = metricKpisFromWeb(research, spec);
       var ak = mkKpiGeneral(spec, research);
-      if (ak && ak.kpis && ak.kpis.length && k % 2 === 1) { sl.kpis = ak.kpis.slice(0, 4); sl.bullets = ak.bullets.slice(0, 3); note = 'KPI 구성을 다른 지표 우선순위로 다시 계산했습니다.'; }
+      if (ak && ak.kpis && ak.kpis.length && k % 2 === 1) { sl.kpis = ak.kpis.slice(0, 4); sl.bullets = ak.bullets.slice(0, 3); note = '자료에서 KPI를 다시 계산해 넣었습니다.'; }
       else if (wk.length >= 3) { sl.kpis = wk.slice(0, 4); note = 'KPI를 공개 자료 기준으로 다시 선별했습니다.'; }
       else note = '다시 계산할 수치가 부족해 기존 KPI를 유지했습니다.';
     } else if (sl.type === 'chart') {
@@ -2522,7 +2848,7 @@
       if (altT) { Object.assign(sl, altT); note = '비교표를 다른 지표 기준으로 다시 구성했습니다.'; }
       else note = '표 데이터를 다시 계산할 대체 자료가 없어 유지했습니다. 표를 직접 편집할 수 있습니다.';
     } else if (sl.type === 'cards') {
-      var alts = mkFillerSlides(spec, research).filter(function (x) { return x.type === 'cards'; });
+      var alts = mkFillerSlides(spec, research).filter(function (x) { return x.type === 'cards' && !deck.slides.some(function (o) { return sameContent(x, o); }); });
       if (alts.length) {
         var pick = alts[(k - 1) % alts.length];
         sl.cards = pick.cards; sl.cols = pick.cols; sl.eyebrow = pick.eyebrow; sl.title = pick.title;
@@ -2540,14 +2866,24 @@
       };
       var altTl = variants[spec.purpose.id];
       if (altTl && k % 2 === 1) { sl.timeline = altTl; note = '주차별 실행안을 다른 관점으로 교체했습니다.'; }
-      else { sl.timeline = tl.timeline; note = '기본 로드맵으로 다시 구성했습니다.'; }
+      else { sl.timeline = tl.timeline; note = '기본 일정표로 다시 채웠습니다.'; }
     }
+    var changed = JSON.stringify(slideSnapshot(sl)) !== before;
+    if (!changed) note = '바꿔 넣을 다른 자료가 없어 그대로 두었습니다.';
     sl.revisions = sl.revisions || [];
-    sl.revisions.push({ at: new Date().toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' }), request: '이 슬라이드만 재생성', applied: [note], notes: [] });
-    return { ok: true, note: note, slide: sl, oldTitle: old };
+    sl.revisions.push({ at: new Date().toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' }), request: '이 슬라이드만 재생성', applied: changed ? [note] : [], notes: changed ? [] : [note] });
+    return { ok: changed, note: note, slide: sl, oldTitle: old };
+  }
+
+  /** 사용자가 직접 채우는 새 슬라이드 */
+  function blankSlide(kind) {
+    if (kind === 'table') return { type: 'table', eyebrow: 'TABLE', title: '제목을 입력하세요', table: { headers: ['항목', '내용', '비고'], rows: [['항목 1', '내용', '-'], ['항목 2', '내용', '-'], ['항목 3', '내용', '-']], weights: [1, 2, 1] }, insights: [] };
+    if (kind === 'timeline') return { type: 'timeline', eyebrow: 'PLAN', title: '제목을 입력하세요', timeline: ['1단계', '2단계', '3단계'].map(function (w) { return { when: w, title: '할 일', body: '내용을 입력하세요.' }; }) };
+    return { type: 'cards', cols: 3, eyebrow: 'CONTENT', title: '제목을 입력하세요', cards: [1, 2, 3].map(function (n) { return { tag: '항목 ' + n, title: '소제목 ' + n, body: '내용을 입력하세요.' }; }) };
   }
 
   SDS.agents = {
+    blankSlide: blankSlide,
     AGENTS: AGENTS,
     parseSpec: parseSpec,
     run: run,
@@ -2556,6 +2892,6 @@
     regenerateSlide: regenerateSlide,
     setPath: setPath,
     analyzeAttachments: analyzeAttachments,
-    helpers: { numFromValue: numFromValue, splitQty: splitQty, amountToJo: amountToJo, fmt: fmt, ratioTxt: ratioTxt, metricKpisFromWeb: metricKpisFromWeb, compareAnalysis: compareAnalysis }
+    helpers: { numFromValue: numFromValue, splitQty: splitQty, amountToJo: amountToJo, fmt: fmt, ratioTxt: ratioTxt, metricKpisFromWeb: metricKpisFromWeb, compareAnalysis: compareAnalysis, alignPair: alignPair, parseCellNum: parseCellNum, asksTable: asksTable, duplicatePairs: duplicatePairs }
   };
 })(window);

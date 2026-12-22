@@ -5,7 +5,7 @@
    · 브라우저(API 키 없음): 위키백과(ko/en) · Wikidata · OpenAlex · Crossref ·
      Hacker News · World Bank · DuckDuckGo Instant Answer — CORS 를 허용하는 공개 API 만.
    · OpenAI 키가 있으면 Responses API 의 web_search_preview 도구를 먼저 쓴다.
-   · python/app.py serve 로 열면 /api/search (구글 뉴스·위키백과·OpenAlex) 를 함께 쓴다.
+   · python/app.py 로 열면 /api/search (구글 뉴스·위키백과·OpenAlex) 를 함께 쓴다.
    · 실패한 경로는 숨기지 않고 결과에 status 로 남긴다. 못 찾으면 빈 배열이다.
    ========================================================================== */
 (function (global) {
@@ -816,17 +816,21 @@
       tools: [{ type: 'web_search_preview' }],
       input: instruction
     };
+    var ctrl = new AbortController();
+    var timer = setTimeout(function () { ctrl.abort(); }, 60000);
     var res = await fetch('https://api.openai.com/v1/responses', {
-      method: 'POST',
+      method: 'POST', signal: ctrl.signal,
       headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + key },
       body: JSON.stringify(body)
     });
     if (!res.ok) {
+      clearTimeout(timer);
       var detail = '';
       try { var e = await res.json(); detail = (e.error && e.error.message) || ''; } catch (err) { /* 무시 */ }
       throw new Error('HTTP ' + res.status + (detail ? ' · ' + cut(detail, 80) : ''));
     }
     var data = await res.json();
+    clearTimeout(timer);
     var parsed = parseResponses(data);
     var figures = [];
     var jsonText = (parsed.text.match(/\{[\s\S]*\}/) || [''])[0];

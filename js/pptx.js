@@ -65,7 +65,7 @@
     if (radius >= 0.3) adj = 50000;
     else {
       var minSide = Math.min(wIn || 1, hIn || 1) || 1;
-      adj = Math.round(Math.min(0.18, (radius / minSide) * 100000));
+      adj = Math.round(Math.min(0.18, radius / minSide) * 100000);
     }
     return '<a:prstGeom prst="roundRect"><a:avLst><a:gd name="adj" fmla="val ' + adj + '"/></a:avLst></a:prstGeom>';
   }
@@ -78,7 +78,11 @@
     var fill = p.fill ? '<a:solidFill><a:srgbClr val="' + hex(p.fill) + '"/></a:solidFill>' : '<a:noFill/>';
     var ln = p.line ? '<a:ln w="9525"><a:solidFill><a:srgbClr val="' + hex(p.line) + '"/></a:solidFill></a:ln>' : '<a:ln><a:noFill/></a:ln>';
     var anchor = p.anchor === 'ctr' ? 'ctr' : (p.anchor === 'b' ? 'b' : 't');
-    return '<p:sp><p:nvSpPr><p:cNvPr id="' + id + '" name="' + esc((p.fill ? 'Card ' : 'Text ') + id) + '"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr>' +
+    /* 슬라이드 제목은 '제목 개체 틀'로 저장 — 개요 보기·화면 읽기 프로그램이 제목으로 인식한다 */
+    var nv = p.isTitle
+      ? '<p:cNvPr id="' + id + '" name="Title ' + id + '"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph type="title"/></p:nvPr>'
+      : '<p:cNvPr id="' + id + '" name="' + esc((p.fill ? 'Card ' : 'Text ') + id) + '"/><p:cNvSpPr txBox="1"/><p:nvPr/>';
+    return '<p:sp><p:nvSpPr>' + nv + '</p:nvSpPr>' +
       '<p:spPr><a:xfrm><a:off x="' + inch(p.x) + '" y="' + inch(p.y) + '"/><a:ext cx="' + inch(p.w) + '" cy="' + inch(p.h) + '"/></a:xfrm>' +
       geom(p.radius, p.w, p.h) + fill + ln + '</p:spPr>' +
       '<p:txBody><a:bodyPr wrap="square" anchor="' + anchor + '" lIns="' + inch(pad) + '" tIns="' + inch(pad) + '" rIns="' + inch(pad) + '" bIns="' + inch(pad) + '"><a:noAutofit/></a:bodyPr>' +
@@ -93,6 +97,23 @@
       (p.fill ? '<a:solidFill><a:srgbClr val="' + hex(p.fill) + '"/></a:solidFill>' : '<a:noFill/>') +
       (p.line ? '<a:ln w="9525"><a:solidFill><a:srgbClr val="' + hex(p.line) + '"/></a:solidFill></a:ln>' : '<a:ln><a:noFill/></a:ln>') +
       '</p:spPr><p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:endParaRPr lang="ko-KR"/></a:p></p:txBody></p:sp>';
+  }
+
+  /* 사진 — 원본 비율을 유지한 네이티브 그림 */
+  function pictureShape(p, rid) {
+    var id = nid();
+    return '<p:pic><p:nvPicPr><p:cNvPr id="' + id + '" name="Picture ' + id + '" descr="' + esc(p.alt || '') + '"/>' +
+      '<p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr><p:nvPr/></p:nvPicPr>' +
+      '<p:blipFill><a:blip r:embed="' + rid + '"/><a:stretch><a:fillRect/></a:stretch></p:blipFill>' +
+      '<p:spPr><a:xfrm><a:off x="' + inch(p.x) + '" y="' + inch(p.y) + '"/><a:ext cx="' + inch(p.w) + '" cy="' + inch(p.h) + '"/></a:xfrm>' +
+      '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>';
+  }
+  function dataUrlParts(url) {
+    var m = String(url || '').match(/^data:image\/(png|jpe?g);base64,(.+)$/);
+    if (!m) return null;
+    var bin = atob(m[2]), bytes = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return { ext: m[1] === 'png' ? 'png' : 'jpeg', bytes: bytes };
   }
 
   function ellipseShape(p) {
@@ -123,9 +144,6 @@
       for (var ci = 0; ci < nCols; ci++) {
         var val = row[ci] === undefined || row[ci] === null ? '' : String(row[ci]);
         var size = isHead ? (p.headSize || 10) : (p.size || 10.5);
-        var colIn = (cols[ci] || inch(1)) / EMU;
-        var maxChars = Math.max(3, Math.floor((colIn - 0.26) / (size * 0.0139)));
-        if (val.length > maxChars) val = val.slice(0, Math.max(1, maxChars - 1)) + '…';
         var align = isHead ? (ci === 0 ? 'l' : (p.aligns && p.aligns[ci] ? p.aligns[ci] : 'ctr'))
           : (p.aligns && p.aligns[ci] ? p.aligns[ci] : (ci === 0 ? 'l' : 'ctr'));
         var b = isHead || ci === 0;
@@ -138,6 +156,7 @@
           '<a:latin typeface="' + esc(fontPair(TH.body).latin) + '"/><a:ea typeface="' + esc(fontPair(TH.body).ea) + '"/></a:rPr>' +
           '<a:t>' + esc(val) + '</a:t></a:r></a:p></a:txBody>' +
           '<a:tcPr marL="' + inch(0.1) + '" marR="' + inch(0.1) + '" marT="' + inch(0.03) + '" marB="' + inch(0.03) + '" anchor="ctr">' +
+          '<a:lnL w="0"><a:noFill/></a:lnL><a:lnR w="0"><a:noFill/></a:lnR><a:lnT w="0"><a:noFill/></a:lnT>' +
           '<a:lnB w="6350"><a:solidFill><a:srgbClr val="' + hex(isHead ? p.headFill : p.line) + '"/></a:solidFill></a:lnB>' +
           '<a:solidFill><a:srgbClr val="' + hex(fill) + '"/></a:solidFill></a:tcPr></a:tc>');
       }
@@ -193,7 +212,9 @@
     var legend = ch.legend === 'none' ? 'none' : (ch.legend || ((type === 'pie' || type === 'doughnut') ? 'right' : 'bottom'));
     return {
       type: type, title: '', catLabel: ch.catLabel || '구분', cats: cats, series: series,
-      numFmt: String(ch.numFmt || '#,##0').replace(/"/g, '&quot;'), legend: legend, dataLabels: ch.dataLabels === true
+      numFmt: String(ch.numFmt || '#,##0').replace(/"/g, '&quot;'), legend: legend,
+      /* 화면 미리보기와 같은 기준으로 숫자를 막대 위에 표시한다 */
+      dataLabels: ch.dataLabels !== undefined ? !!ch.dataLabels : (type === 'pie' || type === 'doughnut' || type === 'bar' || (type === 'col' && cats.length * series.length <= 12))
     };
   }
 
@@ -207,6 +228,11 @@
       var re = new RegExp(oldHex, 'gi');
       xml = xml.replace(re, to);
     });
+    /* 축·범례·값 글자와 눈금선도 테마 색으로 (어두운 테마에서 안 보이던 문제) */
+    [['475569', TH.soft], ['111827', TH.ink], ['CBD5E1', TH.border]].forEach(function (pair) {
+      xml = xml.split('srgbClr val="' + pair[0] + '"').join('srgbClr val="' + pair[1] + '"');
+    });
+    xml = xml.replace('<c:majorGridlines><c:spPr><a:ln><a:solidFill><a:srgbClr val="E2E8F0"/>', '<c:majorGridlines><c:spPr><a:ln><a:solidFill><a:srgbClr val="' + TH.border + '"/>');
     /* 차트 영역 바탕/테두리를 카드 색에 맞춘다 */
     xml = xml.replace('</c:chart><c:spPr><a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill><a:ln><a:solidFill><a:srgbClr val="E2E8F0"/></a:solidFill></a:ln></c:spPr>',
       '</c:chart><c:spPr><a:solidFill><a:srgbClr val="' + TH.card + '"/></a:solidFill><a:ln><a:noFill/></a:ln></c:spPr>');
@@ -242,6 +268,9 @@
     '<p:cSld><p:bg><p:bgRef idx="1001"><a:schemeClr val="bg1"/></p:bgRef></p:bg><p:spTree>' +
     '<p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>' +
     '<p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/><a:chOff x="0" y="0"/><a:chExt cx="0" cy="0"/></a:xfrm></p:grpSpPr>' +
+    '<p:sp><p:nvSpPr><p:cNvPr id="2" name="Title"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr>' +
+    '<p:spPr><a:xfrm><a:off x="548640" y="603504"/><a:ext cx="11094415" cy="676656"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr>' +
+    '<p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang="ko-KR"/><a:t>제목</a:t></a:r></a:p></p:txBody></p:sp>' +
     '</p:spTree></p:cSld>' +
     '<p:clrMap bg1="lt1" tx1="dk1" bg2="lt2" tx2="dk2" accent1="accent1" accent2="accent2" accent3="accent3" ' +
     'accent4="accent4" accent5="accent5" accent6="accent6" hlink="hlink" folHlink="folHlink"/>' +
@@ -253,9 +282,12 @@
   var LAYOUT = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
     '<p:sldLayout xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" ' +
     'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" ' +
-    'xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" type="blank" preserve="1">' +
-    '<p:cSld name="Blank"><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>' +
+    'xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" type="titleOnly" preserve="1">' +
+    '<p:cSld name="Title Only"><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>' +
     '<p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/><a:chOff x="0" y="0"/><a:chExt cx="0" cy="0"/></a:xfrm></p:grpSpPr>' +
+    '<p:sp><p:nvSpPr><p:cNvPr id="2" name="Title"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr>' +
+    '<p:spPr><a:xfrm><a:off x="548640" y="603504"/><a:ext cx="11094415" cy="676656"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr>' +
+    '<p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang="ko-KR"/><a:t>제목</a:t></a:r></a:p></p:txBody></p:sp>' +
     '</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sldLayout>';
 
   var PRES_PROPS = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
@@ -311,15 +343,18 @@
       '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideMaster" Target="../slideMasters/slideMaster1.xml"/>' +
       '</Relationships>';
   }
-  function slideRels(chartIdx) {
+  function slideRels(chartIdx, images) {
     return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
       '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
       '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout" Target="../slideLayouts/slideLayout1.xml"/>' +
       (chartIdx ? '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart" Target="../charts/chart' + chartIdx + '.xml"/>' : '') +
+      (images || []).map(function (im) {
+        return '<Relationship Id="' + im.rid + '" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/' + im.file + '"/>';
+      }).join('') +
       '</Relationships>';
   }
 
-  function contentTypes(count, chartCount) {
+  function contentTypes(count, chartCount, hasImages) {
     var chartDefaults = chartCount ? '<Default Extension="xlsx" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"/>' : '';
     var chartOverrides = '';
     for (var k = 0; k < (chartCount || 0); k++) {
@@ -334,6 +369,7 @@
       '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>' +
       '<Default Extension="xml" ContentType="application/xml"/>' +
       chartDefaults +
+      (hasImages ? '<Default Extension="png" ContentType="image/png"/><Default Extension="jpeg" ContentType="image/jpeg"/>' : '') +
       '<Override PartName="/ppt/presentation.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml"/>' +
       '<Override PartName="/ppt/slideMasters/slideMaster1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slideMaster+xml"/>' +
       '<Override PartName="/ppt/slideLayouts/slideLayout1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slideLayout+xml"/>' +
@@ -381,15 +417,24 @@
     var layouts = SD.layoutDeck(deck, TH);
     var total = layouts.length;
 
-    var chartPrims = [];
+    var chartPrims = [], media = [];
     var plan = layouts.map(function (lay) {
-      var chartIdx = 0;
+      var chartIdx = 0, images = [];
       lay.prims.forEach(function (p) { if (p.t === 'chart') { chartPrims.push(p); chartIdx = chartPrims.length; } });
-      return { lay: lay, chartIdx: chartIdx };
+      lay.prims.forEach(function (p) {
+        if (p.t !== 'image') return;
+        var d = dataUrlParts(p.src);
+        if (!d) return;
+        var file = 'image' + (media.length + 1) + '.' + d.ext;
+        media.push({ name: 'ppt/media/' + file, data: d.bytes });
+        p.rid = 'rId' + (10 + images.length);
+        images.push({ rid: p.rid, file: file });
+      });
+      return { lay: lay, chartIdx: chartIdx, images: images };
     });
 
     var files = [
-      { name: '[Content_Types].xml', data: contentTypes(total, chartPrims.length) },
+      { name: '[Content_Types].xml', data: contentTypes(total, chartPrims.length, media.length > 0) },
       { name: '_rels/.rels', data: rootRels() },
       { name: 'ppt/presentation.xml', data: presentationXml(total) },
       { name: 'ppt/_rels/presentation.xml.rels', data: presentationRels(total) },
@@ -413,10 +458,11 @@
         if (p.t === 'text') return textShape(p);
         if (p.t === 'table') return tableShape(p);
         if (p.t === 'chart') return chartShape(p, 'rId2');
+        if (p.t === 'image' && p.rid) return pictureShape(p, p.rid);
         return '';
       });
       files.push({ name: 'ppt/slides/slide' + page + '.xml', data: slideXml(shapes, item.lay.bg) });
-      files.push({ name: 'ppt/slides/_rels/slide' + page + '.xml.rels', data: slideRels(item.chartIdx) });
+      files.push({ name: 'ppt/slides/_rels/slide' + page + '.xml.rels', data: slideRels(item.chartIdx, item.images) });
     });
 
     chartPrims.forEach(function (prim, idx) {
@@ -426,6 +472,7 @@
       files.push({ name: 'ppt/embeddings/Microsoft_Excel_Worksheet' + (idx + 1) + '.xlsx', data: parts.workbook });
     });
 
+    media.forEach(function (m) { files.push(m); });
     return ATC.zip.zip(files);
   }
 

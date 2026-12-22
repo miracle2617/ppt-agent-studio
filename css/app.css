@@ -412,6 +412,22 @@ a { color: var(--wine); }
 .foot-sep { opacity: .5; }
 
 /* --------------------------------------------------------------- responsive */
+.restore-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; background: var(--gold-soft); border: 1px solid var(--line-2); border-radius: 14px; padding: 12px 16px; margin: 0 0 16px; font-size: 13.5px; }
+.restore-bar[hidden] { display: none; }
+.restore-actions { display: flex; gap: 8px; }
+.save-note { font-size: 12px; color: var(--soft); }
+.file-remove { flex: none; border: 0; background: transparent; color: var(--soft); font-size: 14px; width: 32px; height: 32px; border-radius: 8px; cursor: pointer; margin-left: auto; }
+.file-remove:hover, .file-remove:focus-visible { background: var(--bad-soft); color: var(--bad); }
+.meta-fields { display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; }
+.meta-fields > label { font-weight: 600; }
+.meta-fields input[type="text"] { width: 100%; border: 1px solid var(--line-2); border-radius: 9px; padding: 9px 11px; font-size: 13px; background: #fff; }
+.meta-fields input[type="text"]:focus { outline: none; border-color: var(--wine); }
+.meta-fields .check-line { display: flex; align-items: center; gap: 7px; font-weight: 400; color: var(--soft); cursor: pointer; }
+.slide-ops { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.slide-ops select { border: 1px solid var(--line-2); border-radius: 10px; padding: 8px 10px; font-size: 13px; background: #fff; color: var(--ink); }
+.slide-ops .danger { grid-column: 1 / -1; }
+.slide-ops .danger:not(:disabled):hover { color: var(--bad); border-color: var(--bad); }
+
 @media (max-width: 1120px) {
   .steps { display: none; }
   .workspace-grid { grid-template-columns: minmax(0, 1fr); }
