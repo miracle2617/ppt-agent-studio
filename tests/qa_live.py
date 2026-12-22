@@ -6,6 +6,8 @@
 
 검사: HTTP 200 · 리소스 4xx/5xx 0 · 콘솔/페이지 오류 0 · 데스크톱(1440) 홈/실행/그리드/편집기/
       부분 수정/테마 모달/디자인 팩 적용/PPTX 실제 다운로드+열기 · 모바일(390) 홈/그리드/편집기/가로 스크롤 0
+      + 문체·간결성 게이트(인코딩 URL·잘림·AI 어투·긴 불릿·대시·사람 푸터) · 확장 자료원(Wikinews·Commons)
+      + 배포본 프롬프트별 구성 다양성(정책 브리핑·시장 동향)
 스크린샷: docs/screenshots/live/
 """
 import json
@@ -76,6 +78,10 @@ def main():
         ck.ok('데스크톱 홈 가로 스크롤 0', scroll_ok(page))
         mods = page.evaluate('() => ({themes: SDS.snapdeck.themes().length, packs: SDS.snapdeck.packList().packs.length, chips: document.querySelectorAll("#themeRow .theme-chip").length})')
         ck.ok('테마 6 + 팩 60 로드', mods['themes'] == 6 and mods['packs'] == 60 and mods['chips'] == 6, mods)
+        ui_txt = page.inner_text('body')
+        ck.ok('자료원 한계·로컬 서버 안내 표시', all(k in ui_txt for k in ['GDELT', 'SEC EDGAR', 'arXiv', 'python/app.py']), '')
+        csp = page.get_attribute('meta[http-equiv="Content-Security-Policy"]', 'content') or ''
+        ck.ok('CSP에 새 공개 자료원 허용', 'wikinews.org' in csp and 'commons.wikimedia.org' in csp, '')
 
         # 실행
         page.evaluate('() => PPTAPI.setPrompt("스타벅스 신메뉴 출시 캠페인 성과 보고서 PPT 9장 만들어줘")')
@@ -93,6 +99,20 @@ def main():
         chk = page.evaluate('() => ({n: document.querySelectorAll("#checklist .check-item").length, pass: document.querySelectorAll("#checklist .is-pass").length, missing: document.querySelectorAll("#checklist .is-missing").length, note: document.querySelectorAll("#checklist .is-note").length})')
         ck.ok('요청 완수 점검 체크리스트', chk['n'] >= 8 and chk['missing'] == 0, chk)
         ck.ok('결과 화면 가로 스크롤 0', scroll_ok(page))
+        gate = page.evaluate('''() => { const qa=PPTAPI.getQa(), d=PPTAPI.getDeck(), r=PPTAPI.getResearch(); const it=qa.items.find(i=>i.id==='concise')||{};
+          return {c: qa.copy||{}, footer: d.footer||'', label: it.label||'', status: it.status||'', gridText: document.querySelector('#grid').innerText,
+            titles: d.slides.map(s=>s.title||''), sig: d.slides.map(s=>s.type+':'+(s.eyebrow||'')).join('>'),
+            providers: (r.web && r.web.providers || []).map(p=>p.id+'|'+p.label+'|'+p.status+'|'+p.count),
+            logText: Array.from(document.querySelectorAll('.log-line')).map(x=>x.textContent).join(' ')}; }''')
+        lc = gate['c'] or {}
+        ck.ok('발표 간결성 점검 체크리스트 항목 pass', '발표 간결성' in gate['label'] and gate['status'] == 'pass', gate['label'])
+        ck.ok('라이브 문체 게이트: 인코딩 URL 0 · 잘림 0 · AI 어투 0 · 긴 불릿/카드 0 · 대시 1개 이하',
+              lc.get('encoded') == 0 and lc.get('trunc') == 0 and lc.get('layoutTrunc') == 0 and lc.get('ai') == 0 and len(lc.get('longBullets') or []) == 0 and len(lc.get('longCards') or []) == 0 and lc.get('dashes', 9) <= 1 and lc.get('avgBullet', 99) <= 34, lc)
+        ck.ok('사람 발표자료 푸터 (주제 · YYYY.MM)', ('SnapDeck' not in gate['footer'] and '4-Agent' not in gate['footer'] and '·' in gate['footer']), gate['footer'])
+        ck.ok('렌더 슬라이드에 SnapDeck/4-Agent/%EC% 없음', all(x not in gate['gridText'] for x in ['SnapDeck', '4-Agent', '%EC%']), '')
+        ck.ok('라이브 확장 자료원 연결 (Wikinews · Wikimedia Commons)', any(p.split('|')[0] == 'wikinews' for p in gate['providers']) and any(p.split('|')[0] == 'commons' for p in gate['providers']), gate['providers'])
+        ck.ok('정적 배포 한계·로컬 서버 채널 고지 로그', ('로컬 서버' in gate['logText'] and ('CORS' in gate['logText'] or 'GDELT' in gate['logText'])), '')
+        starbucks_sig = gate['sig']
         shot(page, 'live-02-grid.png', full=True)
 
         # 편집기
@@ -150,6 +170,21 @@ def main():
         ck.ok('다운로드 PPTX python-pptx 열기 OK', opened)
         ck.ok('데스크톱 리소스 4xx/5xx 0', not bad_resp, bad_resp[:3])
 
+        print('\n[A-2] 배포본 프롬프트별 구성 다양성 (정책 브리핑 · 시장 동향)')
+        for nm, pr, expect, shotname in [
+            ('정책', '정부의 AI 규제 정책 브리핑 PPT 7장 만들어줘', 'POLICY BRIEF', 'live-11-live-policy-diversity.png'),
+            ('시장', '2026 국내 반도체 시장 동향과 전망 PPT 7장 만들어줘', 'MARKET SIGNAL', 'live-12-live-market-diversity.png'),
+        ]:
+            page.evaluate('t => PPTAPI.setPrompt(t)', pr)
+            page.evaluate('() => PPTAPI.runNow()')
+            page.wait_for_function('() => !PPTAPI.state().busy && PPTAPI.state().hasDeck', timeout=180000)
+            page.wait_for_timeout(500)
+            dv = page.evaluate('''() => { const d=PPTAPI.getDeck(), q=PPTAPI.getQa(); return {n:d.slides.length, ey:d.slides.map(s=>s.eyebrow||''), sig:d.slides.map(s=>s.type+':'+(s.eyebrow||'')).join('>'), title:d.slides[0].title, copy:q.copy, concise:(q.items.find(i=>i.id==='concise')||{}).status}; }''')
+            ck.ok('라이브 목적별 구성 — ' + nm + ' (' + str(dv['n']) + '장 · ' + str(dv['title']) + ')', dv['n'] == 7 and any(e == expect for e in dv['ey']), dv['ey'][:6])
+            ck.ok('라이브 문체 게이트 — ' + nm, dv['concise'] == 'pass' and (dv['copy'] or {}).get('ai', 0) == 0 and (dv['copy'] or {}).get('encoded', 0) == 0 and (dv['copy'] or {}).get('trunc', 0) == 0 and (dv['copy'] or {}).get('layoutTrunc', 0) == 0 and (dv['copy'] or {}).get('dashes', 9) <= 1, dv['copy'])
+            ck.ok('라이브 구성 다양성 — ' + nm + ' 덱은 캠페인 덱과 다른 순서', dv['sig'] != starbucks_sig, dv['sig'][:120])
+            shot(page, shotname, full=True)
+
         print('\n[B] 모바일 390')
         m = b.new_context(viewport={'width': 390, 'height': 844}, device_scale_factor=2, is_mobile=True, has_touch=True)
         mp = m.new_page()
@@ -163,6 +198,8 @@ def main():
         mp.wait_for_function('() => !PPTAPI.state().busy && PPTAPI.state().hasDeck', timeout=180000)
         mp.wait_for_timeout(700)
         ck.ok('모바일 그리드 8장 · 가로 스크롤 0', mp.locator('#grid .slide-card').count() == 8 and scroll_ok(mp), mp.evaluate('() => [document.documentElement.scrollWidth, window.innerWidth]'))
+        mm = mp.evaluate('() => ({copy: PPTAPI.getQa().copy, concise: (PPTAPI.getQa().items.find(i=>i.id==="concise")||{}).status})')
+        ck.ok('모바일 삼성 vs SK하이닉스 덱 문체 게이트 통과', mm['concise'] == 'pass' and mm['copy'].get('encoded') == 0 and mm['copy'].get('trunc') == 0 and mm['copy'].get('ai') == 0 and len(mm['copy'].get('longBullets') or []) == 0 and mm['copy'].get('dashes', 9) <= 1 and mm['copy'].get('layoutTrunc', 0) == 0, mm['copy'])
         shot(mp, 'live-08-mobile-grid.png', full=True)
         mp.evaluate('() => PPTAPI.openSlide(4)')
         mp.wait_for_timeout(500)

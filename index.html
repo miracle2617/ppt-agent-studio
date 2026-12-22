@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' https://api.openai.com https://ko.wikipedia.org https://en.wikipedia.org https://www.wikidata.org https://api.openalex.org https://api.crossref.org https://hn.algolia.com https://api.worldbank.org https://api.duckduckgo.com; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' https://api.openai.com https://ko.wikipedia.org https://en.wikipedia.org https://www.wikidata.org https://ko.wikinews.org https://en.wikinews.org https://commons.wikimedia.org https://api.openalex.org https://api.crossref.org https://hn.algolia.com https://api.worldbank.org https://api.duckduckgo.com; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'">
 <meta name="description" content="SnapDeck Studio — 자료조사·글쓰기·디자인·검수 4개 전문 에이전트가 스냅덱 스타일 PPT를 만들고, 그리드에서 고치고, 편집 가능한 네이티브 .pptx로 내려받습니다.">
 <meta name="theme-color" content="#5C1220">
 <title>SnapDeck Studio — 멀티 에이전트 PPT 스튜디오</title>
@@ -122,9 +122,10 @@
             <span class="switch-track" aria-hidden="true"><i></i></span>
             <span class="switch-copy">
               <strong>웹에서 실제 자료 조사</strong>
-              <em>위키백과(한/영) · Wikidata · OpenAlex · Crossref · Hacker News · World Bank WDI</em>
+              <em>위키백과(한/영) · Wikidata · Wikinews · Wikimedia Commons · OpenAlex · Crossref · Hacker News · World Bank WDI</em>
             </span>
           </label>
+          <p class="mini">정적 GitHub Pages에서는 CORS가 열린 공개 API만 직접 조회합니다. <b>구글 뉴스 · GDELT · SEC EDGAR 공시 · arXiv · OpenDART</b>는 브라우저 CORS·키 제한으로 차단되므로, <code>python3 python/app.py --port 8080</code> 로컬 서버로 열면 함께 조회됩니다(OpenDART는 환경변수 <code>DART_API_KEY</code> 필요).</p>
           <details class="byok">
             <summary>고급 — OpenAI 키 (BYOK, 선택)</summary>
             <label class="sr-only" for="apiKey">OpenAI API 키</label>

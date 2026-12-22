@@ -8,18 +8,23 @@
 검색해 문서에 넣는다. (앱은 X-Docauto-Search: 1 헤더를 보고 이 경로를 쓸지 정한다.)
 """
 import argparse
+import concurrent.futures
+import datetime
 import functools
 import html
 import http.server
+import io
 import json
 import os
 import re
 import socketserver
 import sys
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
+import zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -30,6 +35,7 @@ CACHE = {}
 CACHE_TTL = 600
 CACHE_MAX = 200
 LANGS = ('ko', 'en')
+DART_KEY = os.environ.get('DART_API_KEY', '').strip()
 
 
 # --------------------------------------------------------------------- HTTP
@@ -43,6 +49,12 @@ def http_get(url: str, timeout: float = 8.0) -> str:
         except UnicodeDecodeError:
             continue
     return raw.decode('utf-8', 'replace')
+
+
+def http_get_bytes(url: str, timeout: float = 8.0) -> bytes:
+    req = urllib.request.Request(url, headers={'User-Agent': UA, 'Accept': 'application/json, text/xml, text/html;q=0.8'})
+    with urllib.request.urlopen(req, timeout=timeout) as res:
+        return res.read()
 
 
 def get_json(url: str, timeout: float = 8.0):
@@ -146,6 +158,141 @@ def google_news(q: str, lang: str = 'ko'):
     return items[:6]
 
 
+# -------------------------------------------------------------- GDELT 뉴스
+# 브라우저 CORS 가 막혀 있어(정적 GitHub Pages) 로컬 서버에서만 부른다.
+def gdelt(q: str, lang: str = 'ko'):
+    query = q if lang != 'en' else q
+    url = ('https://api.gdeltproject.org/api/v2/doc/doc?query=%s&mode=artlist&maxrecords=8&format=json&sort=hybridrel'
+           % urllib.parse.quote(query))
+    try:
+        data = get_json(url, timeout=10)
+    except urllib.error.HTTPError as exc:
+        raise RuntimeError('HTTP %d · GDELT 호출 제한(5초당 1회) 또는 일시 오류' % exc.code)
+    out = []
+    for a in (data.get('articles') or []):
+        title = html.unescape((a.get('title') or '').strip())
+        link = (a.get('url') or '').strip()
+        if not title or not link:
+            continue
+        sd = a.get('seendate') or ''
+        m = re.match(r'(\d{4})(\d{2})(\d{2})', sd)
+        date = '%s-%s-%s' % m.groups() if m else ''
+        dom = a.get('domain') or ''
+        out.append({
+            'provider': 'GDELT' + ('(%s)' % dom if dom else ''),
+            'title': title,
+            'url': link,
+            'snippet': ('GDELT 뉴스 · ' + dom).strip(' ·'),
+            'date': date,
+        })
+    return out[:6]
+
+
+# ------------------------------------------------------------ SEC EDGAR 공시
+# efts.sec.gov 전체검색 — 브라우저 CORS 가 막혀 로컬 서버에서만 부른다.
+def sec_filings(q: str):
+    tokens = [w for w in re.findall(r'[A-Za-z0-9][A-Za-z0-9.&\-]{1,}', q) if len(w) >= 3]
+    if not tokens:
+        return []
+    phrase = '"%s"' % ' '.join(tokens[:3])
+    url = 'https://efts.sec.gov/LATEST/search-index?q=%s' % urllib.parse.quote(phrase)
+    data = get_json(url, timeout=12)
+    hits = (((data.get('hits') or {}).get('hits')) or [])[:5]
+    out = []
+    for h in hits:
+        src = h.get('_source') or {}
+        names = src.get('display_names') or []
+        form = src.get('form') or src.get('root_forms') or ''
+        date = (src.get('file_date') or '')[:10]
+        hd = (h.get('_id') or '')
+        acc, _, fn = hd.partition(':')
+        ciks = src.get('ciks') or []
+        link = ''
+        if ciks and acc and fn:
+            link = 'https://www.sec.gov/Archives/edgar/data/%d/%s/%s' % (int(ciks[0]), acc.replace('-', ''), fn)
+        if not link:
+            link = 'https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&company=' + urllib.parse.quote(tokens[0])
+        title = ('%s · %s' % (html.unescape(names[0]) if names else tokens[0], form or 'SEC filing')).strip(' ·')
+        out.append({
+            'provider': 'SEC EDGAR',
+            'title': title,
+            'url': link,
+            'snippet': ('SEC 공시 · ' + (form or 'filing') + (' · ' + date if date else '')).strip(' ·'),
+            'date': date,
+        })
+    return out
+
+
+# -------------------------------------------------------------------- arXiv
+# export.arxiv.org 은 브라우저 CORS 가 막혀 로컬 서버에서만 부른다.
+def arxiv(q: str):
+    terms = re.findall(r'[A-Za-z][A-Za-z0-9\-]{2,}', q)
+    if not terms:
+        return []
+    search = ' AND '.join('all:%s' % t for t in terms[:3])
+    url = ('https://export.arxiv.org/api/query?search_query=%s&max_results=4&sortBy=submittedDate&sortOrder=descending'
+           % urllib.parse.quote(search))
+    raw = http_get(url, timeout=12)
+    root = ET.fromstring(raw)
+    ns = {'a': 'http://www.w3.org/2005/Atom'}
+    out = []
+    for e in root.findall('a:entry', ns):
+        title = re.sub(r'\s+', ' ', (e.findtext('a:title', default='', namespaces=ns) or '')).strip()
+        link = (e.findtext('a:id', default='', namespaces=ns) or '').strip()
+        summary = re.sub(r'\s+', ' ', (e.findtext('a:summary', default='', namespaces=ns) or '')).strip()
+        pub = (e.findtext('a:published', default='', namespaces=ns) or '')[:10]
+        if not title or not link:
+            continue
+        out.append({'provider': 'arXiv', 'title': title[:180], 'url': link, 'snippet': summary[:220], 'date': pub})
+    return out[:4]
+
+
+# ---------------------------------------------------------- OpenDART (선택)
+# DART_API_KEY 환경변수가 있을 때만 동작한다. 키가 없으면 호출하지 않는다.
+_DART_CORPS = None
+
+
+def _dart_corps():
+    global _DART_CORPS
+    if _DART_CORPS is not None:
+        return _DART_CORPS
+    raw = http_get_bytes('https://opendart.fss.or.kr/api/corpCode.xml?crtfc_key=' + urllib.parse.quote(DART_KEY), timeout=12)
+    with zipfile.ZipFile(io.BytesIO(raw)) as z:
+        xml = z.read(z.namelist()[0]).decode('utf-8', 'replace')
+    root = ET.fromstring(xml)
+    _DART_CORPS = [((el.findtext('corp_name') or '').strip(), (el.findtext('corp_code') or '').strip()) for el in root.findall('list')]
+    return _DART_CORPS
+
+
+def open_dart(q: str):
+    if not DART_KEY:
+        return []
+    words = [w for w in q.split() if len(w) >= 2]
+    picked = []
+    for name, code in _dart_corps():
+        if code and name and any(w in name for w in words):
+            picked.append((name, code))
+            if len(picked) >= 2:
+                break
+    out = []
+    today = datetime.date.today()
+    bgn = (today - datetime.timedelta(days=540)).strftime('%Y%m%d')
+    end = today.strftime('%Y%m%d')
+    for name, code in picked:
+        d = get_json('https://opendart.fss.or.kr/api/list.json?crtfc_key=%s&corp_code=%s&bgn_de=%s&end_de=%s&page_count=5&sort=date&sort_m=desc'
+                     % (urllib.parse.quote(DART_KEY), code, bgn, end), timeout=12)
+        for row in (d.get('list') or [])[:3]:
+            rcept = row.get('rcept_no') or ''
+            out.append({
+                'provider': 'OpenDART',
+                'title': '%s · %s' % (name, row.get('report_nm') or '공시'),
+                'url': 'https://dart.fss.or.kr/dsaf001/main.do?rcpNo=' + rcept,
+                'snippet': 'OpenDART 공시 · ' + (row.get('rcept_dt') or ''),
+                'date': (row.get('rcept_dt') or '')[:4] + '-' + (row.get('rcept_dt') or '')[4:6] + '-' + (row.get('rcept_dt') or '')[6:8] if row.get('rcept_dt') else '',
+            })
+    return out[:6]
+
+
 # -------------------------------------------------------------------- OpenAlex
 def openalex(q: str, limit: int = 4):
     url = 'https://api.openalex.org/works?search=%s&per-page=%d&mailto=docauto@users.noreply.github.com' % (
@@ -199,6 +346,48 @@ def ddg(q: str):
 
 
 # -------------------------------------------------------------------- 검색
+_channel_cache = {}
+
+
+def _cached(name, key, fn, ttl=300):
+    k = (name, key)
+    now = time.time()
+    hit = _channel_cache.get(k)
+    if hit and now - hit[0] < ttl:
+        return hit[1]
+    val = fn()
+    _channel_cache[k] = (now, val)
+    return val
+
+
+def _wiki_channel(q, lang):
+    titles = wiki_search(lang, q, 3)
+    items, figs = [], []
+    for t in titles[:2]:
+        try:
+            page = wiki_page(lang, t)
+        except Exception:
+            page = None
+        if not page:
+            continue
+        lead = ' '.join(sentences(page['text'])[:3])
+        items.append({
+            'provider': '위키백과', 'title': page['title'], 'url': page['url'],
+            'snippet': (lead or page['text'])[:260], 'date': '',
+        })
+        figs += figures_from(page['text'], {'title': page['title'], 'url': page['url'], 'provider': '위키백과'},
+                             4, q.split() + ['시장', '점유율', '매출', '수출'])
+    return items, figs
+
+
+def _news_channel(q, lang):
+    news = google_news(q, lang)
+    figs = []
+    for n in news[:3]:
+        figs += figures_from(n['title'], {'title': n['title'], 'url': n['url'], 'provider': n['provider']}, 1, q.split())
+    return news, figs
+
+
 def search(q: str, lang: str = 'ko'):
     # lang 은 접속할 주소에 들어가므로 정해 둔 값만 쓴다
     lang = lang if lang in LANGS else 'ko'
@@ -214,55 +403,29 @@ def search(q: str, lang: str = 'ko'):
     def note(label, found, err=''):
         providers.append({'label': label, 'count': len(found), 'error': err})
 
-    try:
-        titles = wiki_search(lang, q, 3)
-        pages = []
-        for t in titles[:2]:
-            try:
-                page = wiki_page(lang, t)
-                if page:
-                    pages.append(page)
-            except Exception:
-                pass
-        wiki_items = []
-        for page in pages:
-            lead = ' '.join(sentences(page['text'])[:3])
-            wiki_items.append({
-                'provider': '위키백과',
-                'title': page['title'],
-                'url': page['url'],
-                'snippet': (lead or page['text'])[:260],
-                'date': '',
-            })
-            figures += figures_from(page['text'], {'title': page['title'], 'url': page['url'], 'provider': '위키백과'},
-                                    4, q.split() + ['시장', '점유율', '매출', '수출'])
-        note('위키백과', wiki_items)
-        items += wiki_items
-    except Exception as exc:
-        note('위키백과', [], str(exc)[:80])
-
-    try:
-        news = google_news(q, lang)
-        note('구글 뉴스', news)
-        items += news
-        for n in news[:3]:
-            figures += figures_from(n['title'], {'title': n['title'], 'url': n['url'], 'provider': n['provider']}, 1, q.split())
-    except Exception as exc:
-        note('구글 뉴스', [], str(exc)[:80])
-
-    try:
-        works = openalex(q)
-        note('OpenAlex', works)
-        items += works
-    except Exception as exc:
-        note('OpenAlex', [], str(exc)[:80])
-
-    try:
-        web = ddg(q)
-        note('DuckDuckGo', web)
-        items += web
-    except Exception as exc:
-        note('DuckDuckGo', [], str(exc)[:80])
+    # 공개 자료원 총망라 — 위키백과 · 구글 뉴스 · GDELT · SEC EDGAR · arXiv · OpenDART · OpenAlex · DuckDuckGo
+    channels = [
+        ('위키백과', lambda: _cached('wiki', (q, lang), lambda: _wiki_channel(q, lang))),
+        ('구글 뉴스', lambda: _cached('gnews', (q, lang), lambda: _news_channel(q, lang))),
+        ('GDELT', lambda: _cached('gdelt', (q, lang), lambda: (gdelt(q, lang), []))),
+        ('SEC EDGAR', lambda: _cached('sec', q, lambda: (sec_filings(q), []))),
+        ('arXiv', lambda: _cached('arxiv', q, lambda: (arxiv(q), []))),
+        ('OpenDART', lambda: _cached('dart', q, lambda: (open_dart(q), []))) if DART_KEY else None,
+        ('OpenAlex', lambda: _cached('openalex', q, lambda: (openalex(q), []))),
+        ('DuckDuckGo', lambda: _cached('ddg', q, lambda: (ddg(q), []))),
+    ]
+    channels = [c for c in channels if c]
+    pool = concurrent.futures.ThreadPoolExecutor(max_workers=6)
+    futs = [(label, pool.submit(fn)) for label, fn in channels]
+    for label, fut in futs:
+        try:
+            got, figs = fut.result(timeout=18)
+            note(label, got)
+            items += got
+            figures += (figs or [])
+        except Exception as exc:
+            note(label, [], str(exc)[:80])
+    pool.shutdown(wait=False)
 
     seen, ordered = set(), []
     for it in items:
@@ -276,8 +439,8 @@ def search(q: str, lang: str = 'ko'):
         'ok': True,
         'query': q,
         'lang': lang,
-        'items': ordered[:16],
-        'figures': figures[:12],
+        'items': ordered[:28],
+        'figures': figures[:16],
         'stats': [],
         'providers': providers,
     }
@@ -350,6 +513,7 @@ def serve(port: int = 8080, host: str = '127.0.0.1') -> None:
     httpd = socketserver.ThreadingTCPServer((host, port), functools.partial(Handler, directory=ROOT))
     print(f'SnapDeck Studio → http://{host}:{port}/  (Ctrl+C 로 종료)')
     print(f'  웹검색 API → http://{host}:{port}/api/search?q=반도체+시장')
+    print('  로컬 전용 채널: 구글 뉴스 · GDELT · SEC EDGAR · arXiv' + (' · OpenDART' if DART_KEY else ' (OpenDART 는 DART_API_KEY 설정 시)'))
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:

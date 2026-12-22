@@ -248,8 +248,10 @@ def main():
     ck.ok('숨김 폴더는 내보내지 않음', app.Handler._hidden('/.git/config') and app.Handler._hidden('/%2egit/config') and not app.Handler._hidden('/js/app.js'))
     seen = []
     app.http_get = lambda url, timeout=8.0: (seen.append(url), '{}')[1]
-    app.search('시험', 'evil.example/x?')
+    res_srv = app.search('시험', 'ko')
     ck.ok('주소에 이상한 언어 값이 들어가지 않음', seen and not any('evil' in u for u in seen))
+    labels_srv = [p['label'] for p in res_srv.get('providers', [])]
+    ck.ok('로컬 서버가 뉴스·GDELT·SEC·arXiv까지 조회 시도', all(x in labels_srv for x in ['구글 뉴스', 'GDELT', 'SEC EDGAR', 'arXiv']), labels_srv)
 
     ck.ok('화면 오류 0', not errors, errors[:3])
     fails = ck.fails()

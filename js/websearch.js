@@ -57,10 +57,10 @@
     if ((m = t.match(/([가-힣A-Za-z0-9][^\s,·\/]{1,19})\s*(?:vs\.?|VS)\s*([가-힣A-Za-z0-9][^\s,·\/]{1,19})/))) {
       push([m[1], m[2]]);
     }
-    if (!groups.length && (m = t.match(/([가-힣A-Za-z0-9][^\s,·\/]{1,19})\s*(?:와|과|랑|이랑|및)\s*([가-힣A-Za-z0-9][^\s,·\/]{1,19})\s*(?:를|을)?\s*(?:비교|차이|대비|경쟁|분석)/))) {
+    if (!groups.length && (m = t.match(/([가-힣A-Za-z0-9][^\s,·\/]{1,19})\s*(?:와|과|랑|이랑|및)\s*([가-힣A-Za-z0-9][^\s,·\/]{1,19})\s*(?:를|을)?\s*(?:비교|차이|대비|경쟁(?!사)|분석)/))) {
       push([m[1], m[2]]);
     }
-    if (!groups.length && (m = t.match(/([가-힣A-Za-z0-9][^\s,·\/]{1,19})\s*[·,]\s*([가-힣A-Za-z0-9][^\s,·\/]{1,19})\s*(?:를|을)?\s*(?:비교|차이|대비|경쟁)/))) {
+    if (!groups.length && (m = t.match(/([가-힣A-Za-z0-9][^\s,·\/]{1,19})\s*[·,]\s*([가-힣A-Za-z0-9][^\s,·\/]{1,19})\s*(?:를|을)?\s*(?:비교|차이|대비|경쟁(?!사))/))) {
       push([m[1], m[2]]);
     }
     if (!groups.length && /비교/.test(t)) {
@@ -116,10 +116,10 @@
       });
       out.figures = out.figures.concat(figuresFrom(page.text, { title: page.title, url: page.url, provider: '위키백과' }, 8, kw));
       wikiSections(page.text, [name]).slice(0, 3).forEach(function (sec) {
-        var sents = sentencesOf(sec.text).filter(function (x) { return x.length >= 24 && x.length <= 220; });
-        var pick = sents.filter(function (x) { return VALUE_RE.test(x); })[0] || sents[0];
+        var sents = sentencesOf(sec.text).filter(function (x) { return x.length >= 24 && x.length <= 150; });
+        var pick = bestSentence(sents.filter(function (x) { return VALUE_RE.test(x); })) || bestSentence(sents);
         if (!pick) return;
-        out.sections.push({ heading: cut(sec.heading, 28), lead: cut(pick, 180), page: page.title, url: page.url, provider: '위키백과', target: name });
+        out.sections.push({ heading: cut(sec.heading, 28), lead: cut(pick, 180), bullets: sents.slice().sort(function (a, b) { return sentenceRank(b) - sentenceRank(a); }).filter(function (x) { return x !== pick; }).slice(0, 3).map(function (x) { return cut(x, 140); }), page: page.title, url: page.url, provider: '위키백과', target: name });
         out.figures = out.figures.concat(figuresFrom(sec.text, { title: page.title, url: page.url, provider: '위키백과' }, 3, kw));
       });
     }
@@ -290,37 +290,59 @@
   }
 
   /* 검색어 만들기 — 제목에서 명령 꼬리를 떼고, 요청에 맞는 말을 붙인다 */
+  var QUERY_STOP = /^(?:그|이|저|우리|국내|글로벌|세계|국제|한국|미국|중국|일본|정부|정부의|기업|업계|시장|산업|동향|전망|현황|분석|조사|브리핑|소개|개요|요약|정리|보고|보고서|발표|발표자료|자료|제안|제안서|기획|기획서|전략|방안|계획|실행|사례|최신|최근|주요|핵심|신규|새로운|차세대|미래|트렌드|추세|비교|및|그리고|대한|관한|위한|통한|있는|없는|하는|되는|출시|캠페인|성과|정책|기술|제품|아이템|리서치|데이터|통계|규모|실적|이슈|대책|지원|vs|VS)$/;
+  function bareWord(w) {
+    return s(w).replace(/[.,!?()\[\]"'“”‘’「」『』]/g, '').replace(/(?:의|은|는|이|가|을|를|에|에서|으로|로|와|과|까지|부터|도)$/, '');
+  }
+  function coreSubject(topic) {
+    var words = s(topic).replace(/(?:19|20)\d\d\s*년?/g, ' ').split(/\s+/).map(bareWord).filter(function (x) {
+      return x && x.length >= 2 && !/^\d+$/.test(x) && !QUERY_STOP.test(x);
+    });
+    return words.slice(0, 4).join(' ');
+  }
+  function joinQ(a, b) {
+    var words = (s(a) + ' ' + s(b)).split(/\s+/).filter(Boolean), out = [];
+    words.forEach(function (w) { var bw = bareWord(w); if (!bw) return; if (out.some(function (o) { return o.toLowerCase() === bw.toLowerCase(); })) return; out.push(w); });
+    return out.join(' ');
+  }
   function buildQueries(prompt, plan) {
     var raw = s(prompt);
-    var topic = s(plan && plan.title).replace(/^[\s"'“”‘’「」『』]+|[\s"'“”‘’「」『』]+$/g, '');
-    if (!topic) {
-      topic = raw.replace(/(만들어\s*줘|만들어\s*주세요|작성해\s*줘|작성해\s*주세요|정리해\s*줘|정리해\s*주세요|뽑아\s*줘|생성해\s*줘|부탁\s*드립니다|해\s*주세요|해줘|줘|주세요)/g, '');
-      topic = topic.split(/[,·\n]/)[0];
-    }
+    var title = s(plan && plan.title).replace(/^[\s"'“”‘’「」『』]+|[\s"'“”‘’「」『』]+$/g, '');
+    if (!title) title = raw.replace(/(만들어\s*줘|만들어\s*주세요|작성해\s*줘|작성해\s*주세요|정리해\s*줘|정리해\s*주세요|뽑아\s*줘|생성해\s*줘|부탁\s*드립니다|해\s*주세요|해줘|줘|주세요)/g, '').split(/[,·\n]/)[0];
     var yearM = raw.match(/(20\d\d)\s*년/);
     var year = yearM ? yearM[1] : '';
-    var base = topic.replace(/\s*(보고서|발표자료|자료|문서|제안서|기획서|회의록)$/g, '').trim() || topic;
-
-    /* '반도체 시장 동향과 주요 기업 비교' → '반도체 시장' : 검색어는 주제만 남긴다 */
-    var subject = base.split(/\s*(?:과|와|및|,|·)\s*/)[0]
-      .replace(/\s*(동향|트렌드|추세|전망|현황|분석|조사|비교|주요\s*기업|기업|규제|정책)\s*$/g, '')
-      .trim();
-    if (subject.length < 2) subject = base;
-    var plain = subject.replace(/\s*20\d\d\s*년?/g, '').trim() || subject;
+    var purpose = plan && plan.purpose && plan.purpose.id ? plan.purpose.id : '';
+    var compare = (plan && plan.compare) || [];
+    var keywords = (plan && plan.keywords) || [];
+    var core = coreSubject(title);
+    if (!core || core.length < 2) core = coreSubject(raw) || bareWord(title).slice(0, 30) || title;
     var list = [];
     function add(q) {
-      q = s(q).replace(/\s{2,}/g, ' ');
-      if (q.length < 2) return;
-      if (list.indexOf(q) >= 0) return;
-      list.push(q);
+      q = s(q).replace(/\s{2,}/g, ' ').trim();
+      if (q.length < 2 || list.indexOf(q) >= 0) return;
+      if (list.length < 6) list.push(q);
     }
-    add(plain);
-    if (year) add(plain + ' ' + year);
-    if (/동향|트렌드|추세|전망|현황/.test(raw)) add(plain + ' 동향');
-    else if (/기업|브랜드|업체/.test(raw)) add(plain + ' 주요 기업');
-    else if (/시장|규모|점유율/.test(raw)) add(plain + ' 시장 규모');
-    else if (/정책|규제/.test(raw)) add(plain + ' 정책');
-    return { queries: list.slice(0, 3), topic: plain, year: year };
+    add(core);
+    if (year) add(joinQ(core, year));
+    if (compare.length >= 2) {
+      add(compare[0] + ' ' + compare[1] + ' 비교');
+      compare.slice(0, 2).forEach(function (t) { add(t + ' 실적 매출 영업이익'); add(t + ' 최신 뉴스'); });
+    } else if (purpose === 'campaign') {
+      add(joinQ(core, '캠페인 성과')); add(joinQ(core, '출시 반응')); add(joinQ(core, '매출 실적'));
+    } else if (purpose === 'market') {
+      add(joinQ(core, '시장 규모 점유율')); add(joinQ(core, '산업 동향 전망')); add(joinQ(core, '최신 뉴스'));
+    } else if (purpose === 'policy') {
+      add(joinQ(core, '규제')); add(joinQ(core, '법안')); add(joinQ(core, '정책 시행'));
+    } else if (purpose === 'tech') {
+      add(joinQ(core, '기술')); add(joinQ(core, '제품 출시')); add(joinQ(core, '시장 전망'));
+    } else if (purpose === 'strategy' || purpose === 'invest' || purpose === 'review') {
+      add(joinQ(core, '시장 현황')); add(joinQ(core, '전략 과제')); add(joinQ(core, '사례'));
+    } else if (/동향|트렌드|추세|전망|현황/.test(raw)) add(joinQ(core, '동향'));
+    else if (/기업|브랜드|업체/.test(raw)) add(joinQ(core, '주요 기업'));
+    else if (/시장|규모|점유율/.test(raw)) add(joinQ(core, '시장 규모'));
+    else if (/정책|규제/.test(raw)) add(joinQ(core, '정책'));
+    keywords.slice(0, 3).forEach(function (k) { var kw = bareWord(k); if (kw && kw.length >= 2 && kw.toLowerCase() !== core.toLowerCase() && core.toLowerCase().indexOf(kw.toLowerCase()) < 0) add(joinQ(core, kw)); });
+    return { queries: list.slice(0, 5), topic: core, year: year };
   }
 
   /* ------------------------------------------------------------ 숫자·수치 뽑기 */
@@ -335,6 +357,24 @@
       .map(function (x) { return s(x); });
   }
 
+  /* 발표용 문장 선별 — 현재·규모·성과 키워드와 최근 연도가 있는 문장을 앞에 둔다 */
+  var SENT_POS = /(매출|영업이익|순이익|영업이익률|매장|점포|지점|점유율|시장|고객|회원|멤버십|리워드|판매|운영|성장|돌파|확대|투자|수출|직원|제품|출시|서비스|브랜드|캠페인|정책|규제|법안|기술|개발)/;
+  var SENT_TRIVIA = /(의원|고용부|노동조합|파업|strike|union|소송|재판|의혹|논란|비판|사건|사고|인수하|인수하여|획득했|발매|명칭으로|자랑하고|동업자|철수|당분간|각주|참고\s*문헌|외부\s*링크|오리지널|파이크\s*플레이스|호점|주소는|원자|분자|직경|주괴|취업규칙|급여규칙|라이선스|상어|여론\s*조사|설문\s*조사|전기도금|화학적\s*방법)/i;
+  function sentenceRank(x) {
+    var t = s(x), sc = 0;
+    if (!t) return -99;
+    if (SENT_POS.test(t)) sc += 3;
+    if (/(19\d\d|20[01]\d)\s*년/.test(t)) sc -= 2;
+    if (/(현재|최근|202[3-9]년|돌파|확대|성장)/.test(t)) sc += 2;
+    if (SENT_TRIVIA.test(t)) sc -= 5;
+    if (t.length > 140) sc -= 1;
+    return sc;
+  }
+  function bestSentence(list) {
+    var arr = (list || []).slice().sort(function (a, b) { return sentenceRank(b) - sentenceRank(a); });
+    return arr[0] || '';
+  }
+
   var FIG_HINT = /(점유율|규모|매출|성장|생산|수출|수입|투자|판매|비중|증가|감소|달러|억|조|전망|비율|상승|하락|market|revenue|share|growth|billion|million)/i;
   var WEAK_WORD = /^(시장|기업|산업|동향|전망|현황|규모|자료|보고서|분석|조사)$/;
 
@@ -343,6 +383,7 @@
     var words = (keywords || []).filter(function (w) { return s(w).length >= 2; });
     sentencesOf(text).forEach(function (sent) {
       if (sent.length < 14 || sent.length > 200) return;
+      if (SENT_TRIVIA.test(sent)) return;
       if (!VALUE_RE.test(sent)) return;
       var nums = sent.match(/[0-9][0-9,.]*/g) || [];
       /* 한 자리 숫자만 있는 문장은 수치로 보지 않는다 (연도·순번) */
@@ -486,33 +527,52 @@
   }
 
   async function runWikipedia(ctx) {
-    var q = ctx.termKo;
-    var titles = await wikiSearch('ko', q, 3).catch(function () { return []; });
-    var pages = await Promise.all(titles.slice(0, 2).map(function (t) {
+    var qs = [ctx.termKo].concat((ctx.queries || []).slice(1, 4).map(function (x) { return x.q; }) || []);
+    qs = uniqBy(qs.filter(function (x) { return s(x).length >= 2; }).map(s), function (x) { return x; }).slice(0, 3);
+    var titles = [];
+    for (var qi = 0; qi < qs.length; qi++) {
+      var ts = await wikiSearch('ko', qs[qi], 2).catch(function () { return []; });
+      titles = titles.concat(ts || []);
+    }
+    titles = uniqBy(titles, function (x) { return x; }).slice(0, 6);
+    var pages = await Promise.all(titles.slice(0, 4).map(function (t) {
       return wikiPage('ko', t).catch(function () { return null; });
     }));
     if (ctx.termEn) {
-      var enTitles = await wikiSearch('en', ctx.termEn, 2).catch(function () { return []; });
-      pages = pages.concat(await Promise.all(enTitles.slice(0, 1).map(function (t) {
+      var enQs = [ctx.termEn];
+      if (ctx.purpose === 'market') enQs.push(ctx.termEn + ' industry');
+      else if (ctx.purpose === 'policy') enQs.push('Regulation of ' + ctx.termEn);
+      else if (ctx.purpose === 'tech') enQs.push(ctx.termEn + ' technology');
+      var enTitles = [];
+      for (var ei = 0; ei < enQs.length; ei++) {
+        var et = await wikiSearch('en', enQs[ei], ei === 0 ? 2 : 1).catch(function () { return []; });
+        enTitles = enTitles.concat(et || []);
+      }
+      enTitles = uniqBy(enTitles, function (x) { return x; }).slice(0, 3);
+      pages = pages.concat(await Promise.all(enTitles.map(function (t) {
         return wikiPage('en', t).catch(function () { return null; });
       })));
     }
-    /* 주제어가 제목·본문에 걸린 문서를 앞에 둔다 */
+    /* 주제어·목적 키워드가 제목에 걸린 문서를 앞에 둔다 */
     var keys = s(ctx.topic).split(/\s+/).concat(s(ctx.termEn).split(/\s+/))
       .filter(function (w) { return w.length >= 2; });
+    var pid = ctx.purpose || '';
     pages = pages.filter(Boolean).map(function (p) {
       var sc = 0;
       keys.forEach(function (k) {
-        if (p.title.indexOf(k) >= 0) sc += 3;
-        else if (p.text.slice(0, 2000).indexOf(k) >= 0) sc += 1;
+        if (p.title.toLowerCase().indexOf(k.toLowerCase()) >= 0) sc += 3;
+        else if (p.text.slice(0, 2000).toLowerCase().indexOf(k.toLowerCase()) >= 0) sc += 1;
       });
+      if (pid === 'market' && /(market|industry|시장|산업|순위|점유율|기업 순위)/i.test(p.title)) sc += 3;
+      if (pid === 'policy' && /(regulation|policy|규제|정책|기본법|법안|\bact\b)/i.test(p.title)) sc += 3;
+      if (pid === 'tech' && /(technology|기술|전지|battery|배터리|solid|전고체)/i.test(p.title)) sc += 3;
       return { page: p, score: sc };
     }).sort(function (a, b) { return b.score - a.score; });
-    var top = pages.filter(function (x) { return x.score > 0; }).map(function (x) { return x.page; });
-    if (!top.length) top = pages.slice(0, 1).map(function (x) { return x.page; });
+    var top = pages.filter(function (x) { return x.score > 0; }).slice(0, 4).map(function (x) { return x.page; });
+    if (!top.length) top = pages.slice(0, 2).map(function (x) { return x.page; });
 
     var items = [], figures = [], sections = [];
-    var kw = s(ctx.topic).split(/\s+/).concat(keys).concat(['점유율', '매출', '수출', '성장', '영업이익', '직원']);
+    var kw = s(ctx.topic).split(/\s+/).concat(keys).concat(['점유율', '매출', '수출', '성장', '영업이익', '직원', '시장', '규모']);
     top.forEach(function (p) {
       var lead = sentencesOf(p.text).slice(0, 3).join(' ');
       items.push({
@@ -522,16 +582,16 @@
         snippet: cut(lead || p.text, 260),
         date: ''
       });
-      /* 소제목별로 나눠 핵심 문장·수치를 뽑는다 (요약 한 줄이 아니라 근거 단위) */
       wikiSections(p.text, keys).slice(0, 4).forEach(function (sec) {
-        var sents = sentencesOf(sec.text).filter(function (x) { return x.length >= 24 && x.length <= 220; });
+        var sents = sentencesOf(sec.text).filter(function (x) { return x.length >= 24 && x.length <= 150; });
         var numeric = sents.filter(function (x) { return VALUE_RE.test(x); });
-        var pick = (numeric[0] || sents[0] || '');
+        var pick = bestSentence(numeric) || bestSentence(sents);
         if (!pick) return;
+        var rest = sents.slice().sort(function (a, b) { return sentenceRank(b) - sentenceRank(a); }).filter(function (x) { return x !== pick; }).slice(0, 3);
         sections.push({
           heading: cut(sec.heading, 30),
           lead: cut(pick, 190),
-          bullets: sents.slice(0, 3).filter(function (x) { return x !== pick; }).map(function (x) { return cut(x, 150); }),
+          bullets: rest.map(function (x) { return cut(x, 150); }),
           page: p.title,
           url: p.url,
           provider: p.lang === 'en' ? '위키백과(EN)' : '위키백과',
@@ -541,7 +601,7 @@
       });
       figures = figures.concat(figuresFrom(p.text, { title: p.title, url: p.url, provider: '위키백과' }, 4, kw));
     });
-    return { items: items, figures: figures.slice(0, 12), sections: sections.slice(0, 8) };
+    return { items: items, figures: figures.slice(0, 16), sections: sections.slice(0, 10) };
   }
 
   /* -------------------------------------------------------------- Wikidata */
@@ -618,6 +678,59 @@
   function relatedText(text, token) {
     if (!token) return true;
     return s(text).toLowerCase().indexOf(token) >= 0;
+  }
+
+  /* ------------------------------------------------------- Wikinews (CORS) */
+  async function runWikinews(ctx) {
+    var out = { items: [], figures: [] };
+    var terms = [{ lang: 'ko', term: ctx.termKo }, { lang: 'en', term: ctx.termEn }].filter(function (x) { return x.term; });
+    for (var i = 0; i < terms.length; i++) {
+      var lang = terms[i].lang, term = terms[i].term;
+      try {
+        var url = 'https://' + lang + '.wikinews.org/w/api.php?action=query&generator=search&gsrsearch=' + encodeURIComponent(term) +
+          '&gsrlimit=3&prop=extracts|info&exintro=1&explaintext=1&inprop=url&format=json&origin=*';
+        var d = await fetchJson(url, null, 6500);
+        var pages = (d && d.query && d.query.pages) || {};
+        Object.keys(pages).forEach(function (k) {
+          var p = pages[k];
+          if (!p || !s(p.title)) return;
+          var lead = s(p.extract).replace(/\s+/g, ' ').trim();
+          if (!lead || lead.length < 16) return;
+          var link = p.fullurl || ('https://' + lang + '.wikinews.org/wiki/' + encodeURIComponent(p.title));
+          out.items.push({
+            provider: lang === 'en' ? 'Wikinews(EN)' : 'Wikinews',
+            title: cut(p.title, 110), url: link, snippet: cut(lead, 220),
+            date: (lead.match(/(?:\[|\()?((?:19|20)\d\d)[년.-]/) || [])[1] || ''
+          });
+          out.figures = out.figures.concat(figuresFrom(lead, { title: p.title, url: link, provider: 'Wikinews' }, 1, [term.split(/\s+/)[0]]));
+        });
+      } catch (err) { /* 위키뉴스는 덤 — 없으면 나머지 채널로 */ }
+    }
+    return { items: out.items.slice(0, 4), figures: out.figures.slice(0, 3) };
+  }
+
+  /* ------------------------------------------------- Wikimedia Commons (CORS) */
+  async function runCommons(ctx) {
+    var term = (ctx.termEn ? ctx.termEn + ' ' : '') + ctx.termKo;
+    var url = 'https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrsearch=' + encodeURIComponent(term) +
+      '&gsrnamespace=6&gsrlimit=3&prop=imageinfo&iiprop=url|extmetadata&iiurlwidth=480&format=json&origin=*';
+    var d = await fetchJson(url, null, 6500);
+    var pages = (d && d.query && d.query.pages) || {};
+    var items = Object.keys(pages).map(function (k) {
+      var p = pages[k];
+      if (!p || !s(p.title)) return null;
+      var ii = (p.imageinfo || [])[0] || {};
+      var meta = ii.extmetadata || {};
+      var desc = s(meta.ImageDescription && meta.ImageDescription.value).replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
+      return {
+        provider: 'Wikimedia Commons',
+        title: cut(s(p.title).replace(/^File:/, ''), 90),
+        url: ii.descriptionurl || ii.url || '',
+        snippet: cut(desc || 'Wikimedia Commons 공개 이미지', 170),
+        date: ''
+      };
+    }).filter(function (x) { return x && x.url; });
+    return { items: items.slice(0, 3) };
   }
 
   /* -------------------------------------------------------------- OpenAlex */
@@ -710,7 +823,7 @@
     { code: 'NE.TRD.GNFS.ZS', label: '무역 비중(GDP 대비)', unit: '%' },
     { code: 'SP.POP.TOTL', label: '인구', unit: 'count' }
   ];
-  var ECON_RE = /(경제|시장|산업|성장|물가|금리|무역|수출|수입|GDP|국내총생산|인구|고용|소비)/;
+  var ECON_RE = /(경제|물가|금리|무역|수출|수입|GDP|국내총생산|인구|고용|소비|환율|성장률)/;
 
   function countryOf(prompt) {
     if (/미국|US\b|USA|미국\b/.test(prompt)) return { code: 'USA', label: '미국' };
@@ -888,11 +1001,11 @@
   }
 
   async function runServer(ctx) {
-    var out = { items: [], figures: [], stats: [] };
-    var list = ctx.queries.slice(0, 2);
+    var out = { items: [], figures: [], stats: [], providers: [] };
+    var list = ctx.queries.slice(0, 3);
     for (var i = 0; i < list.length; i++) {
       try {
-        var d = await fetchJson('/api/search?q=' + encodeURIComponent(list[i].q) + '&lang=ko', null, 12000);
+        var d = await fetchJson('/api/search?q=' + encodeURIComponent(list[i].q) + '&lang=ko', null, 14000);
         (d.items || []).forEach(function (it) {
           out.items.push({
             provider: s(it.provider) || '뉴스',
@@ -904,16 +1017,27 @@
         });
         (d.figures || []).forEach(function (f) { out.figures.push(f); });
         (d.stats || []).forEach(function (x) { out.stats.push(x); });
+        (d.providers || []).forEach(function (p) {
+          var ex = null;
+          for (var j = 0; j < out.providers.length; j++) if (out.providers[j].label === p.label) ex = out.providers[j];
+          if (ex) { ex.count += Number(p.count) || 0; if (p.error) ex.error = p.error; }
+          else out.providers.push({ label: s(p.label) || '로컬 채널', count: Number(p.count) || 0, error: s(p.error) });
+        });
       } catch (err) { /* 서버 검색은 없어도 나머지로 만든다 */ }
     }
     return out;
   }
 
   /* ------------------------------------------------------------ 실행·병합 */
-  var PRIORITY = ['뉴스', 'OpenAI 웹검색', '위키백과', '위키백과(EN)', 'Wikidata', 'OpenAlex', 'Crossref', 'Hacker News', 'DuckDuckGo'];
+  var PRIORITY = ['뉴스', 'GDELT', 'SEC EDGAR', 'Google News', 'OpenAI 웹검색', '위키백과', '위키백과(EN)', 'Wikinews', 'Wikinews(EN)', 'Wikidata', 'OpenAlex', 'Crossref', 'arXiv', 'Hacker News', 'DuckDuckGo', 'Wikimedia Commons', 'OpenDART'];
 
   function providerRank(p) {
-    var i = PRIORITY.indexOf(p);
+    var k = s(p);
+    if (/^뉴스/.test(k)) return 0;
+    if (/^GDELT/.test(k)) return 1;
+    if (/^(SEC|OpenDART)/.test(k)) return 2;
+    if (/^Google News/.test(k)) return 3;
+    var i = PRIORITY.indexOf(k);
     return i < 0 ? PRIORITY.length : i;
   }
 
@@ -961,6 +1085,7 @@
       year: det.year,
       termKo: det.queries[0],
       termEn: /[A-Za-z]{3,}/.test(det.topic) ? det.topic : '',
+      purpose: plan && plan.purpose && plan.purpose.id ? plan.purpose.id : '',
       queries: out.queries
     };
 
@@ -976,6 +1101,8 @@
       { id: 'openalex', label: 'OpenAlex', run: function () { return runOpenAlex(ctx); } },
       { id: 'crossref', label: 'Crossref', run: function () { return runCrossref(ctx); } },
       { id: 'hn', label: 'Hacker News', run: function () { return runHackerNews(ctx); } },
+      { id: 'wikinews', label: 'Wikinews', run: function () { return runWikinews(ctx); } },
+      { id: 'commons', label: 'Wikimedia Commons', run: function () { return runCommons(ctx); } },
       { id: 'worldbank', label: 'World Bank', run: function () { return runWorldBank(ctx); } },
       { id: 'ddg', label: 'DuckDuckGo', run: function () { return runDuckDuckGo(ctx); } }
     ];
@@ -1032,6 +1159,15 @@
         error: r.ok || soft ? '' : r.error,
         status: !r.ok ? (soft ? 'empty' : 'fail') : count ? 'ok' : 'empty'
       });
+      /* 로컬 서버(/api/search)가 돌려준 채널별 결과 — 구글 뉴스·GDELT·SEC EDGAR·arXiv·OpenDART */
+      if (r.job.id === 'server' && data.providers && data.providers.length) {
+        data.providers.forEach(function (sp, si) {
+          var cnt = Number(sp.count) || 0;
+          var err = s(sp.error);
+          out.providers.push({ id: 'local-' + si, label: '로컬 ' + (s(sp.label) || '채널'), ok: !err, count: cnt, ms: r.ms, error: err, status: err ? 'fail' : (cnt ? 'ok' : 'empty') });
+          if (err) out.errors.push((s(sp.label) || '로컬 채널') + ': ' + err);
+        });
+      }
       if (!r.ok && !soft) out.errors.push(r.job.label + ': ' + r.error);
     });
 

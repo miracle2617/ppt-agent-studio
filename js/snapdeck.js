@@ -344,8 +344,15 @@
     /* 꼬리말 */
     prims.push(R(0.6, 7.0, 12.133, 0.01, th.border, 0));
     prims.push(T(0.6, 7.06, 9.4, 0.24, [P(cut(deck.footer || deck.title || '', 78), 7.5, th.soft)]));
-    if (deck.branding !== false) prims.push(T(10.7, 7.06, 2.033, 0.24, [para([run('SnapDeck Studio', 7.5, th.soft)], { align: 'r' })]));
-    if (slide.source) prims.push(T(0.6, 6.66, 12.133, 0.24, [P(cut(slide.source, 122), 7.5, th.soft)]));
+    if (deck.author) prims.push(T(10.7, 7.06, 2.033, 0.24, [para([run(cut(deck.author, 24), 7.5, th.soft)], { align: 'r' })]));
+    var srcW = slide.badge ? 9.55 : 12.133, srcCut = slide.badge ? 86 : 122;
+    if (slide.source) prims.push(T(0.6, 6.66, srcW, 0.24, [P(cut(slide.source, srcCut), 7.5, th.soft)]));
+    if (slide.badge) {
+      var bprim = T(10.45, 6.62, 2.283, 0.27, [P(cut(slide.badge, 22), 7.5, th.accent, { bold: true })],
+        { fill: th.insightFill, radius: 0.3, anchor: 'ctr' });
+      bprim.pad = 0.03; bprim.paras[0].align = 'ctr';
+      prims.push(bprim);
+    }
   }
 
   /* ------------------------------------------------------------ 표지 */
@@ -354,12 +361,11 @@
     prims.push(E(10.3, 0.55, 2.85, 2.85, th.coverSoft, null));
     prims.push(E(10.75, 4.35, 2.4, 2.4, mix(th.coverBg, th.coverInk, 0.055), null));
     prims.push(E(9.35, 0.95, 0.34, 0.34, th.accent2, null));
-    if (deck.branding !== false) {
-    var badge = T(0.9, 0.72, 3.15, 0.36, [P('SNAP DECK · MULTI-AGENT STUDIO', 8.5, th.coverInk, { bold: true, spc: 90 })],
+    var badgeTxt = slide.badge || (deck.purpose && deck.purpose.label) || '발표 자료';
+    var badge = T(0.9, 0.72, Math.min(3.6, Math.max(1.5, 0.35 + badgeTxt.length * 0.13)), 0.36, [P(badgeTxt, 8.5, th.coverInk, { bold: true, spc: 60 })],
       { fill: mix(th.coverBg, th.coverInk, 0.14), radius: 0.35, anchor: 'ctr' });
     badge.pad = 0.06; badge.paras[0].align = 'ctr';
     prims.push(badge);
-    }
     prims.push(T(0.9, 2.0, 9.2, 0.32, [P(cut(slide.eyebrow || '', 58), 11, th.coverMuted, { bold: true, spc: 60 })]));
     var ts = titleSize(slide.title || '', 9.15, 1.86, 46, 26);
     prims.push(T(0.9, 2.42, 9.15, 1.86, [para([run(slide.title || '', ts, th.coverInk, { bold: true, font: 'head' })], { line: 1.06, edit: { path: 'title' } })], { anchor: 't', isTitle: true }));
@@ -368,9 +374,9 @@
       prims.push(T(0.9, 4.62, 8.4, 0.8, [para([run(slide.subtitle, 14, th.coverMuted)], { line: 1.38, edit: { path: 'subtitle' } })]));
     }
     prims.push(R(0.9, 5.98, 7.4, 0.012, th.coverLine, 0));
-    var meta = [deck.date, deck.author, total + ' Slides'].filter(Boolean).join('  ·  ');
+    var meta = [deck.date, deck.author, total + '장'].filter(Boolean).join('  ·  ');
     prims.push(T(0.9, 6.16, 8.5, 0.3, [P(cut(meta, 96), 9.5, th.coverMuted)]));
-    if (deck.branding !== false) prims.push(T(9.9, 6.16, 2.533, 0.3, [para([run('SnapDeck Studio', 9.5, th.coverMuted)], { align: 'r' })]));
+    prims.push(T(9.9, 6.16, 2.533, 0.3, [para([run(pad2(page) + ' / ' + pad2(total), 9.5, th.coverMuted)], { align: 'r' })]));
     return { bg: th.coverBg, prims: prims, layout: 'cover' };
   }
 
@@ -613,7 +619,7 @@
     prims.push(R(0.9, 6.16, 11.533, 0.012, th.coverLine, 0));
     var meta = [deck.title, deck.date].filter(Boolean).join('  ·  ');
     prims.push(T(0.9, 6.32, 8.6, 0.3, [P(cut(meta, 84), 9, th.coverMuted)]));
-    if (deck.branding !== false) prims.push(T(9.9, 6.32, 2.533, 0.3, [para([run('SnapDeck Studio', 9, th.coverMuted)], { align: 'r' })]));
+    prims.push(T(9.9, 6.32, 2.533, 0.3, [para([run(pad2(page) + ' / ' + pad2(total), 9, th.coverMuted)], { align: 'r' })]));
     return { bg: th.coverBg, prims: prims, layout: 'closing-action' };
   }
 

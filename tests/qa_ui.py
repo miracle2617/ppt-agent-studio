@@ -10,6 +10,8 @@
   · .pptx 실제 다운로드 + ZIP/python-pptx 열림 확인
   · 첨부 CSV 기반 덱 + 필수 포함 항목 체크리스트
   · XSS(프롬프트에 <img onerror>) 무력화, 콘솔 오류 0, 가로 스크롤 0(1440/390)
+  · 문체·직관화 게이트: 인코딩 URL 0 · 잘림 0 · AI 템플릿 0 · 긴 불릿 0 · 대시 억제 · 사람 푸터
+  · 확장 자료원(Wikinews · Wikimedia Commons · 로컬 전용 채널 안내) · 프롬프트별 구성 다양성(4개 주제)
 
   python3 tests/qa_ui.py
 """
@@ -85,6 +87,10 @@ def main():
         ck.ok('기본 테마 6종 + 디자인 팩 60종', mods['themes'] == 6 and mods['packs'] == 60 and mods['themeChips'] == 6, mods)
         ck.ok('데스크톱 1440 가로 스크롤 0', scroll_ok(page))
         ck.ok('CSP 메타 태그', page.evaluate('() => !!document.querySelector("meta[http-equiv=\\"Content-Security-Policy\\"]")'))
+        ui_txt = page.inner_text('body')
+        ck.ok('자료원 한계·로컬 서버 안내 표시', all(k in ui_txt for k in ['GDELT', 'SEC EDGAR', 'arXiv', 'python/app.py']), '')
+        csp = page.get_attribute('meta[http-equiv="Content-Security-Policy"]', 'content') or ''
+        ck.ok('CSP에 새 공개 자료원 허용', 'wikinews.org' in csp and 'commons.wikimedia.org' in csp, '')
 
         print('\n[2] 프롬프트 예시 · 감지 힌트 · 파일 업로드')
         page.click('#examples button:nth-child(1)')
@@ -120,6 +126,24 @@ def main():
         src = page.evaluate('() => ({n: document.querySelectorAll("#sources .src-item").length, count: document.querySelector("#sourceCount").textContent})')
         ck.ok('출처 목록 표시', src['n'] >= (1 if OFFLINE else 3), src)
         ck.ok('결과 화면 가로 스크롤 0', scroll_ok(page))
+
+        print('\n[3-1] 문체·핵심 직관화 게이트 + 확장 자료원 (스타벅스 9장)')
+        gate = page.evaluate('''() => { const qa=PPTAPI.getQa(), d=PPTAPI.getDeck(), r=PPTAPI.getResearch(); const it=qa.items.find(i=>i.id==='concise')||{};
+          return {c: qa.copy||{}, footer: d.footer||'', label: it.label||'', status: it.status||'', gridText: document.querySelector('#grid').innerText,
+            titles: d.slides.map(s=>s.title||''), providers: (r.web && r.web.providers || []).map(p=>p.id+'|'+p.label+'|'+p.status+'|'+p.count),
+            logText: Array.from(document.querySelectorAll('.log-line')).map(x=>x.textContent).join(' ')}; }''')
+        cc = gate['c'] or {}
+        ck.ok('발표 간결성 점검 체크리스트 항목 pass', '발표 간결성' in gate['label'] and gate['status'] == 'pass', gate['label'])
+        ck.ok('신규 문체 검사: 인코딩 URL(%EC% 등) 0건', cc.get('encoded') == 0, cc.get('encoded'))
+        ck.ok('신규 문체 검사: 잘림(.../…) 0건', cc.get('trunc') == 0 and cc.get('layoutTrunc') == 0, (cc.get('trunc'), cc.get('layoutTrunc')))
+        ck.ok('신규 문체 검사: AI 템플릿·상투어 0건', cc.get('ai') == 0, cc.get('aiHits'))
+        ck.ok('신규 문체 검사: 긴 불릿(40자 초과)·장문 카드 0건 · 평균 불릿 34자 이하', len(cc.get('longBullets') or []) == 0 and len(cc.get('longCards') or []) == 0 and cc.get('avgBullet', 99) <= 34, (cc.get('avgBullet'), cc.get('maxBullet')))
+        ck.ok('신규 문체 검사: 과도한 대시(—) 억제(1개 이하)', cc.get('dashes', 99) <= 1, cc.get('dashes'))
+        ck.ok('사람 발표자료 푸터 (주제 · YYYY.MM, 시스템 문구 없음)', ('SnapDeck' not in gate['footer'] and '4-Agent' not in gate['footer'] and '·' in gate['footer']), gate['footer'])
+        ck.ok('렌더 슬라이드에 SnapDeck/4-Agent/%EC% 없음', all(x not in gate['gridText'] for x in ['SnapDeck', '4-Agent', '%EC%']), '')
+        ck.ok('슬라이드 제목에서 기계적 상투 표현 제거', all(not any(k in t for k in ['정리했다', '판단해야 한다', '확인되지 않음', '한 장으로', '한 장에', ' — ']) for t in gate['titles']), gate['titles'][:4])
+        ck.ok('확장 자료원 연결 (Wikinews · Wikimedia Commons)', any(p.split('|')[0] == 'wikinews' for p in gate['providers']) and any(p.split('|')[0] == 'commons' for p in gate['providers']), gate['providers'])
+        ck.ok('정적 페이지 한계·로컬 서버 채널 고지 로그', ('로컬 서버' in gate['logText'] and ('CORS' in gate['logText'] or 'GDELT' in gate['logText'])), '')
 
         print('\n[4] 슬라이드 확대 편집 · 인라인 편집')
         page.click('#grid .slide-card[data-slide="1"]')
@@ -282,6 +306,8 @@ def main():
         ck.ok('필수 포함 3개 항목 모두 pass', len(att['must']) == 3 and all(x.startswith('pass') for x in att['items']) and att['missing'] == 0, att['items'])
         ck.ok('첨부 덱: 9장 · 표 · 차트 · 기하 0건', att['slides'] == 9 and att['hasChart'] >= 1 and att['hasTable'] >= 1 and att['bounds'] == att['overlaps'] == att['overflows'] == 0, att)
         ck.ok('첨부 집계 KPI 계산값 반영(316,100)', '316,100' in (att['total'] or ''), (att['kpiTitle'], att['total']))
+        ac = page.evaluate('() => ({copy: PPTAPI.getQa().copy, concise: (PPTAPI.getQa().items.find(i=>i.id==="concise")||{}).status})')
+        ck.ok('첨부 덱 발표 간결성 점검 통과 (잘림·URL 인코딩·AI 어투·긴 불릿 0)', ac['concise'] == 'pass' and ac['copy'].get('encoded') == 0 and ac['copy'].get('trunc') == 0 and ac['copy'].get('ai') == 0 and len(ac['copy'].get('longBullets') or []) == 0 and len(ac['copy'].get('longCards') or []) == 0 and ac['copy'].get('layoutTrunc', 0) == 0, ac['copy'])
 
         print('\n[10] 모바일 390px')
         m = browser.new_context(viewport={'width': 390, 'height': 844}, device_scale_factor=2, is_mobile=True, has_touch=True)
@@ -299,10 +325,33 @@ def main():
         mp.wait_for_timeout(600)
         ck.ok('모바일 결과 가로 스크롤 0', scroll_ok(mp), mp.evaluate('() => [document.documentElement.scrollWidth, window.innerWidth]'))
         ck.ok('모바일 그리드 8장', mp.locator('#grid .slide-card').count() == 8)
+        mc = mp.evaluate('() => ({copy: PPTAPI.getQa().copy, concise: (PPTAPI.getQa().items.find(i=>i.id==="concise")||{}).status})')
+        ck.ok('삼성 vs SK하이닉스 덱 발표 간결성 점검 통과', mc['concise'] == 'pass' and mc['copy'].get('encoded') == 0 and mc['copy'].get('trunc') == 0 and mc['copy'].get('ai') == 0 and len(mc['copy'].get('longBullets') or []) == 0 and mc['copy'].get('dashes', 9) <= 1 and mc['copy'].get('layoutTrunc', 0) == 0, mc['copy'])
         mp.evaluate('() => PPTAPI.openSlide(0)')
         mp.wait_for_timeout(400)
         ck.ok('모바일 편집기 가로 스크롤 0', scroll_ok(mp), mp.evaluate('() => [document.documentElement.scrollWidth, window.innerWidth]'))
         ck.ok('모바일 콘솔 오류 0', not m_err, m_err[:3])
+
+        print('\n[11] 프롬프트별 구성 다양성 (시장·전략·정책·기술 4개 주제)')
+        page.reload(wait_until='networkidle')   # 앞 단계의 첨부 CSV 상태를 비우고 프롬프트만으로 생성
+        page.wait_for_timeout(400)
+        div_prompts = [
+            ('시장', '2026 국내 반도체 시장 동향과 전망 PPT 7장 만들어줘', ['MARKET SIGNAL']),
+            ('전략', '신사업 진출 전략 제안서 PPT 8장 만들어줘. 시장 현황, 경쟁사, 실행 계획 포함', ['STRATEGY']),
+            ('정책', '정부의 AI 규제 정책 브리핑 PPT 7장 만들어줘', ['POLICY BRIEF']),
+            ('기술', '전고체 배터리 기술 소개 PPT 7장 만들어줘', ['TECH OVERVIEW'])
+        ]
+        sigs = {}
+        for nm, pr, expects in div_prompts:
+            page.evaluate('t => PPTAPI.setPrompt(t)', pr)
+            page.evaluate('() => PPTAPI.runNow()')
+            page.wait_for_function('() => !PPTAPI.state().busy && PPTAPI.state().hasDeck', timeout=180000)
+            page.wait_for_timeout(350)
+            ds = page.evaluate('''() => { const d=PPTAPI.getDeck(), q=PPTAPI.getQa(); return {purpose: d.purpose&&d.purpose.id, sig: d.slides.map(s=>s.type+':'+(s.eyebrow||'')).join('>'), ey: d.slides.map(s=>s.eyebrow||''), copy: q.copy, concise: (q.items.find(i=>i.id==='concise')||{}).status, titles: d.slides.map(s=>s.title)}; }''')
+            sigs[nm] = ds['sig']
+            ck.ok('프롬프트 목적 분기 — ' + nm + ' (' + str(ds['purpose']) + ')', any(e in ds['ey'] for e in expects), ds['ey'][:8])
+            ck.ok('문체 게이트 통과 — ' + nm, ds['concise'] == 'pass' and (ds['copy'] or {}).get('ai', 0) == 0 and (ds['copy'] or {}).get('encoded', 0) == 0 and (ds['copy'] or {}).get('trunc', 0) == 0 and (ds['copy'] or {}).get('layoutTrunc', 0) == 0, ds['copy'])
+        ck.ok('4가지 주제가 서로 다른 슬라이드 구성·순서로 생성 (기존 비교·캠페인 포함 6종)', len(set(sigs.values())) == len(sigs), [v.replace('>', ' > ')[:110] for v in sigs.values()])
 
         browser.close()
     httpd.shutdown()

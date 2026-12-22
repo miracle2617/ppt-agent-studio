@@ -27,8 +27,8 @@
 
 | # | 에이전트 | 무엇을 하나 |
 |---|---|---|
-| ① | **자료조사 에이전트** (Research) | 프롬프트에서 주제·비교 대상·키워드를 추출 → **웹검색**(위키백과 한/영 · Wikidata · OpenAlex · Crossref · Hacker News · World Bank WDI, 로컬 서버 실행 시 구글 뉴스 `/api/search`, BYOK OpenAI 키 시 `web_search_preview`) + **첨부 파일 분석**(`.pdf` `.pptx` `.docx` `.xlsx` `.csv` `.txt`/`.md` · 사진) → 실제 수치·근거·출처 URL 확보. **검색 결과 0건인 수치는 절대 지어내지 않습니다.** |
-| ② | **글쓰기·요구사항 에이전트** (Writer & Spec) | 프롬프트의 모든 지시사항(주제·목적·청중·장수·필수 포함 항목·지정 목차·비교 대상·조건·톤)을 **체크리스트로 분해**하고 슬라이드 개요·본문에 반영. AI 상투어(혁신적인 패러다임·시너지 극대화·주목할 만하다 등 20종)를 전면 금지하고, 실무자 문체의 **결론형 Action Title** 로 작성 |
+| ① | **자료조사 에이전트** (Research) | 프롬프트에서 주제·목적·비교 대상·키워드·연도를 추출해 **목적별 검색어를 다르게 구성**하고, 정적 페이지에서는 CORS 허용 공개 API(**위키백과 한/영 · Wikidata · Wikinews · Wikimedia Commons · OpenAlex · Crossref · Hacker News · World Bank WDI · DuckDuckGo**, BYOK OpenAI 키 시 `web_search_preview`)를 병렬 조회. 로컬 서버(`python/app.py`)에서는 같은 `/api/search` 로 **구글 뉴스 RSS · GDELT · SEC EDGAR · arXiv · OpenDART(`DART_API_KEY` 선택)** 까지 함께 조회합니다. 첨부 파일 분석(`.pdf` `.pptx` `.docx` `.xlsx` `.csv` `.txt`/`.md` · 사진)을 합쳐 **실제 수치·근거·출처 URL**만 사용하며, **검색 결과 0건인 수치는 절대 지어내지 않습니다.** |
+| ② | **글쓰기·요구사항 에이전트** (Writer & Spec) | 프롬프트의 모든 지시사항(주제·목적·청중·장수·필수 포함 항목·지정 목차·비교 대상·조건·톤)을 **체크리스트로 분해**하고 슬라이드 개요·본문에 반영. **프롬프트 목적(비교·캠페인·시장·전략·정책·기술·투자·리뷰)마다 다른 레이아웃 순서와 전용 표·카드·타임라인**을 씁니다. AI 상투어(혁신적인 패러다임·시너지 극대화·정리했다·판단해야 한다 등 30종+)를 전면 금지하고, `—` 남발·원시 인코딩 URL(`%EC%…`)·`…` 말줄임·내부 봇 고지 문구를 본문에서 제거해 **사람이 발표하는 자료 문체**로 다듬은 뒤 `발표 간결성 점검`을 기록합니다 |
 | ③ | **디자인 에이전트** (Design) | 스냅덱 스타일(표지 풀 블리드 포인트 컬러 + 메타 배지, 화이트/미색 지면, 상단 KPI 배지, 카드 그리드, 포인트 컬러 차트·비교표) 테마를 적용하고 **슬라이드 목적별 레이아웃을 자동 매칭**. 텍스트가 넘치면 자동 축소→말줄임(넘침 0건) |
 | ④ | **일관성 유지·검수 에이전트** (Consistency & QA) | 톤·용어·단위·컬러·폰트 통일성, 텍스트 넘침·요소 겹침·경계 이탈, 프롬프트 지시사항 100% 반영 여부를 항목별로 대조 → **요청 완수 점검(Checklist)** 패널에 ✓/△/✗ 와 근거를 표시 |
 
@@ -41,6 +41,7 @@
 - 평균·비율·점수 열은 더하지 않고, 원본의 합계 줄은 집계에서 뺍니다.
 - 자료가 모자라 요청한 장수를 채우지 못하면 같은 내용을 반복하지 않습니다. 직접 채울 칸을 비워 둔 슬라이드를 넣고 점검표에 △로 알립니다.
 - 첨부 CSV에 월별 열(1월~6월)이 있으면 **상반기 매출 합계** 같은 계산 열과 월별 합계 추이를 자동으로 만들어 KPI·표·차트에 사용합니다.
+- 공개 자료에서 확인되지 않는 항목은 슬라이드 본문에 변명문을 길게 쓰지 않고 배지(`내부 실적 입력 필요`·`공개 자료 기준`)와 각주(`내용 입력 필요`)로만 짧게 표시합니다.
 
 ---
 
@@ -91,6 +92,23 @@
 ### 슬라이드 목적별 레이아웃 10종
 `Cover` · `KPI Summary` · `2-Col Card Grid` · `3-Col Card Grid` · `2×2 Card Grid` · `Chart + Insight` · `Comparison Table` · `Timeline / Roadmap` · `Photo` · `Closing Action`
 
+### 프롬프트 목적별 구성 (같은 골격에 단어만 바꾸지 않음)
+| 요청 목적 | 슬라이드 전략 순서(요약) | 전용 레이아웃·표현 |
+|---|---|---|
+| **비교 분석** (`A vs B`) | KPI 비교 → 2기업 프로필 카드 → 비교표 → 규모 차트 → 수익성 차트 → 인사이트 카드 → 타임라인/리스크 → 마무리 | KPI 제목이 결론(`삼성전자 매출 3.4배, SK하이닉스 이익률 3.3배`), `COMPARISON TABLE`·`PROFITABILITY` |
+| **캠페인·성과** | KPI 요약(배지 `내부 실적 입력 필요`) → KPI 프레임 카드 → 측정 지표 표 → 추이 차트 → 점검 포인트 카드 → 4주 타임라인 → 리스크 → 마무리 | `KPI FRAMEWORK`·`MEASUREMENT`·`DRIVERS`, 실측 수치 미공개 시 측정 KPI로 대체 |
+| **시장·산업 동향** | 시장 신호 카드 3개 → (지표 있으면 KPI/표/차트) → 실행 점검 타임라인 → 리스크/최종 점검 → 참고 자료 → 마무리 | `MARKET SIGNAL`(시장 규모·성장 신호·주요 플레이어), `진입·투자·점검 포인트 확정` |
+| **전략·제안** | 전략 프레임 4단계 카드(진단·기회·실행·점검) → KPI → 전략 과제 표 → 실행·점검 타임라인 → 리스크 → 마무리 | `STRATEGY`·`STRATEGY MAP`(과제/목표/실행/점검 지표) |
+| **정책·이슈 브리핑** | 정책 쟁점·대응 표 → KPI → 이해관계자별 카드 → 대응 과제·일정 표 → 타임라인 → 인사이트 → 마무리 | `POLICY BRIEF`(쟁점/영향/대응/일정)·`STAKEHOLDERS`·`ACTION` |
+| **기술·제품 소개** | 기술 핵심 포인트 카드 3개 → KPI → 개발·출시 로드맵 → 기술 비교·검증 표 → 인사이트 → 리스크 → 마무리 | `TECH OVERVIEW`·`TECH ROADMAP`·`TECH SPEC` |
+| **투자·실적 / 리뷰 / 첨부 집계** | 투자: KPI→차트→표→인사이트→카드→일정→리스크 / 첨부: KPI 합계→상위 표→차트→격차 카드→추이→개선안→일정→리스크 | 첨부 `상위 지점 상반기 매출 합계`, `최고 강남점 55,600, 최저 일산점 26,000 · 2.1배` 등 계산값 직접 반영 |
+
+### 발표 문체·간결성 규칙 (자동 적용 + 검수 게이트)
+- 푸터는 `주제 · YYYY.MM`, 우측 상단은 작성자(비우면 표시 안 함) — `SnapDeck Studio` 같은 도구 문구를 슬라이드에 남기지 않습니다. 표지·마무리 우하단에 `NN / NN` 쪽 번호.
+- 근거 부족은 표지·본문 배지와 각주로만 짧게 표시하고, 변명형·면책형 문장을 본문에 넣지 않습니다.
+- 카드 본문 55자 이내, 불릿 평균 34자 이하(최대 40자 이내), 제목 30자 이내를 목표로 자동 압축합니다. `…`/`...` 잘림, `—` 과다 사용(2개 이상), `%EC%` 같은 인코딩 URL을 본문에서 제거·치환합니다.
+- 검수 에이전트가 `발표 간결성 점검 — 평균 불릿 N자 · 잘림 0건 · URL 인코딩 0건 · AI 어투 0건` 항목을 체크리스트와 로그에 남기고, 실제 렌더 텍스트(표 셀 포함)의 `…` 여부까지 검사합니다.
+
 ---
 
 ## 4. 네이티브 `.pptx` (직접 편집 가능)
@@ -104,20 +122,27 @@
 
 **① OOXML 실물 검증 — `python3 tests/qa_ooxml.py`** (ZIP CRC · ISO/IEC 29500 XSD: pml/dml-main/dml-chart/sml · OPC Content_Types/rels · 슬라이드 도형 감사: 경계 이탈·텍스트 겹침·id 중복·빈 텍스트상자 · `python-pptx` 교차 열기)
 
-시험용 자료로 만든 8개 파일(차트·표·사진 첨부 덱 별도 확인)에서 **위반 0건**, `python-pptx` 열기 OK.
+`tests/out/pptx/` 의 11개 파일(신규 추출 8종 + 다운로드 검증본 3종 · 차트·표·사진 첨부 덱 포함)에서 **위반 0건**, `python-pptx` 열기 OK.
 
 **② UI 종합 검증 — `python3 tests/qa_ui.py`** (Playwright, 데스크톱 1440 + 모바일 390)
 
 - 4개 에이전트 실행, 그리드, 인라인 편집, 자연어 수정, 재생성, 테마 변경, 다운로드, XSS, 첨부 CSV(상반기 합계 316,100), 모바일 390px
 - 인터넷 없이 돌리려면 `OFFLINE=1` 을 붙입니다(공개 자료 대신 `tests/mock_web.py` 의 시험용 값 사용).
 
-→ **총 56개 검사 · 통과 56 · 실패 0** (`OFFLINE=1` 기준)
+- 문체·직관화 게이트: 인코딩 URL 0 · 잘림(본문/렌더) 0 · AI 상투어 0 · 긴 불릿·장문 카드 0 · 대시 억제 · 사람 푸터
+- 확장 자료원 검증: Wikinews·Wikimedia Commons 연결, 정적 페이지 한계·로컬 서버 채널 고지 로그, CSP에 새 공개 자료원 허용
+- 프롬프트 구성 다양성: 시장·전략·정책·기술 4개 주제가 서로 다른 목적별 레이아웃·순서·제목으로 생성되는지 대조(기존 비교·캠페인 포함 6종)
+- 첨부 덱·모바일 삼성 vs SK하이닉스 덱 문체 게이트 통과
+
+→ **총 80개 검사 · 통과 80 · 실패 0** (실제 공개 자료 조사 기준, `OFFLINE=1` 시험용 자료에서도 80/80)
 
 **②-2 회귀 시험 — `python3 tests/qa_regress.py`** (인터넷 불필요)
 
 - 숫자·장수 읽기, 원/달러 구분, 자료에 없는 내용이 들어가지 않는지, 겹치는 슬라이드, 여러 번 올린 첨부, 사진, 차트가 가리키는 엑셀 칸, 편집·실행 취소·이동·자동 저장, 테마 66종 넘침, 로컬 서버
 
-→ **총 44개 검사 · 통과 44 · 실패 0**
+- 로컬 서버 자료원: `/api/search` 가 위키백과 외 구글 뉴스·GDELT·SEC EDGAR·arXiv·OpenDART 채널을 실제로 조회 시도하는지 확인
+
+→ **총 45개 검사 · 통과 45 · 실패 0**
 
 **③ 라이브(GitHub Pages) 검증 — `python3 tests/qa_live.py`** (아래는 커밋 `58c8f86` 시점의 기록입니다. 그 뒤 바뀐 내용은 배포 후 다시 돌려야 합니다. 배포된 https://miracle2617.github.io/ppt-agent-studio/ 를 Playwright로 실제 구동)
 
@@ -144,22 +169,38 @@ python3 -m http.server 8080          # 저장소 루트에서 실행
 - 위키백과(한/영) · Wikidata · OpenAlex · Crossref · Hacker News · World Bank WDI · DuckDuckGo Instant Answer
 - OpenAI를 쓸 경우: 고급 → BYOK 키 입력 → `web_search_preview`(Responses API)와 사진 설명(chat completions vision)
 
-### 로컬 Python 실행기 (뉴스 검색 API 포함)
+### 자료원 접근 범위 (정적 배포 vs 로컬 서버)
+| 자료원 | 정적(GitHub Pages) | 로컬 서버(`python/app.py`) | 비고 |
+|---|---|---|---|
+| 위키백과 한/영 · Wikidata · Wikinews · Wikimedia Commons | ✅ 브라우저 직접(CORS 허용) | ✅ `/api/search` | 목적·키워드별 검색어를 2~6개로 달리해 문서를 모음 |
+| OpenAlex · Crossref · Hacker News · World Bank WDI · DuckDuckGo | ✅ 브라우저 직접 | ✅ `/api/search` | |
+| OpenAI `web_search_preview` | ✅ BYOK 키 입력 시 | ✅ | 키 없으면 생략 |
+| 구글 뉴스 RSS | ❌ | ✅ | 브라우저에서는 CORS로 차단됨 |
+| GDELT | ❌ | ✅ | 서버에서 1회/5초 속도 제한 준수, 실패 시 상태만 기록 |
+| SEC EDGAR (미국 공시) | ❌ | ✅ | `User-Agent` 필요, 서버에서 대신 조회 |
+| arXiv (논문) | ❌ | ✅ | |
+| OpenDART (국내 공시) | ❌ | ✅ `DART_API_KEY` 설정 시 | 키가 없으면 채널을 건너뛰고 그 사실을 상태에 표시 |
+
+- 차단된 채널을 성공한 것처럼 꾸미지 않습니다. 정적 배포에서는 각 채널 상태가 빈 결과/오류이유와 함께 `로컬 서버에서만 조회` 안내로 기록되고, UI 입력 영역 아래에 같은 한계를 표시합니다.
+
+### 로컬 Python 실행기 (뉴스·공시·논문 검색 API 포함)
 ```bash
 python3 python/app.py --port 8080
 # 앱: http://127.0.0.1:8080/   ·  검색 API: http://127.0.0.1:8080/api/search?q=반도체+시장
+# 국내 공시(OpenDART)까지 쓰려면: DART_API_KEY=발급키 python3 python/app.py --port 8080
 ```
-같은 서버가 구글 뉴스 RSS·위키백과·OpenAlex·DuckDuckGo를 대신 조회하는 `/api/search` 를 열어, 앱의 자료조사 에이전트가 **로컬 뉴스**까지 함께 사용합니다.
+같은 서버가 구글 뉴스 RSS·GDELT·SEC EDGAR·arXiv·OpenDART·위키백과·OpenAlex·DuckDuckGo를 병렬 조회하는 `/api/search` 를 열어, 앱의 자료조사 에이전트가 **뉴스·공시·논문**까지 함께 사용합니다.
 
 ### 검증 재현
 ```bash
 pip install python-pptx lxml playwright && python3 -m playwright install chromium
 python3 tests/export_pptx.py     # 앱을 실제 구동해 .pptx 8종 저장 (tests/out/pptx/)
 python3 tests/qa_ooxml.py        # XSD·OPC·도형 감사·python-pptx 교차 열기
-python3 tests/qa_ui.py           # UI 56개 검사 + 다운로드 + XSS + 모바일
-python3 tests/qa_regress.py      # 회귀 시험 44개 (인터넷 불필요)
+python3 tests/qa_ui.py           # UI 80개 검사(문체 게이트·확장 자료원·구성 다양성 포함) + 다운로드 + XSS + 모바일
+OFFLINE=1 python3 tests/qa_ui.py # 인터넷 없이 시험용 mock_web 자료로 같은 80개 검사
+python3 tests/qa_regress.py      # 회귀 시험 45개 (인터넷 불필요)
 python3 tests/shots.py           # docs/screenshots/ 캡처
-python3 tests/qa_live.py         # 라이브 GitHub Pages 검증(22개 검사 + live 스크린샷)
+python3 tests/qa_live.py         # 라이브 GitHub Pages 검증(문체 게이트·확장 자료원·구성 다양성 + live 스크린샷)
 ```
 
 ---
@@ -177,13 +218,13 @@ ppt-agent-studio/
 │  │                       텍스트 계량/자동 축소 · HTML 프리뷰 렌더러 · SVG 차트 · 기하 검사
 │  ├─ pptx.js              네이티브 .pptx(OOXML) 빌더 — 표·차트(임베디드 xlsx)·도형·텍스트
 │  ├─ app.js               UI 상태·그리드·편집기·테마 모달·다운로드·PPTAPI(자동화 훅)
-│  ├─ websearch.js         공개 API 웹검색(위키백과·Wikidata·OpenAlex·Crossref·HN·World Bank·서버 뉴스·OpenAI)
+│  ├─ websearch.js         공개 API 웹검색(위키백과 한/영·Wikidata·Wikinews·Wikimedia Commons·OpenAlex·Crossref·HN·World Bank·서버 통합검색·OpenAI) + 목적별 검색어 생성
 │  ├─ design-packs.js      Design-Diversity 60팩 토큰 · assets/packs/*.webp 썸네일
 │  ├─ chartkit.js / xlsx-adv.js / xlsx.js / xlfn.js / zip.js / core.js
 │  │                       네이티브 차트 파트 + 임베디드 워크북 · ZIP 라이터
 │  ├─ ingest.js / file-read.js / pdf.js / xlsx-read.js / image.js
 │  │                       첨부 파일 읽기(PDF·PPTX·DOCX·XLSX·CSV/EUC-KR·텍스트·사진)
-├─ python/app.py           로컬 정적 서버 + /api/search (구글 뉴스·위키·OpenAlex·DDG)
+├─ python/app.py           로컬 정적 서버 + /api/search (구글 뉴스·GDELT·SEC EDGAR·arXiv·OpenDART(키 선택)·위키·OpenAlex·DDG 병렬 조회)
 ├─ assets/                 favicon · 팩 썸네일 60장
 ├─ tests/                  export_pptx.py · qa_ooxml.py · qa_ui.py · qa_regress.py · mock_web.py · qa_live.py · shots.py · dev_smoke.py
 │                          fixtures/지점별_월별_매출_2026.csv · ooxml-schema/(ISO·ECMA XSD) · out/
@@ -194,10 +235,10 @@ ppt-agent-studio/
 
 ## 7. 보안·개인정보
 
-- **CSP 메타 태그**: `default-src 'self'` · `script-src 'self'` · `object-src 'none'` · `frame-src 'none'` · `connect-src` 는 검색 공개 API와 `api.openai.com` 만 허용.
+- **CSP 메타 태그**: `default-src 'self'` · `script-src 'self'` · `object-src 'none'` · `frame-src 'none'` · `connect-src` 는 검색 공개 API(위키백과·Wikidata·Wikinews·Wikimedia Commons·OpenAlex·Crossref·Hacker News·World Bank·DuckDuckGo)와 `api.openai.com`, 로컬 서버(`http://127.0.0.1:*`/`http://localhost:*`)만 허용.
 - **XSS 방지**: 프롬프트·파일명·검색 결과·모델 텍스트를 화면에 쓸 때는 항상 `textContent`/`createElement` 로만 기록합니다(`innerHTML` 미사용). 출처 링크는 `https?://` 만 링크로 만듭니다.
 - **BYOK**: OpenAI 키는 입력칸(브라우저 메모리)에만 있고 이 앱은 서버·브라우저 저장소·로그에 저장하지 않습니다. 키를 쓰면 OpenAI로 직접 전송됩니다. 키가 없어도 공개 API만으로 전체 기능이 동작합니다.
-- **외부 전송**: 프롬프트와 검색어가 위키백과·Wikidata·OpenAlex·Crossref·Hacker News·World Bank·DuckDuckGo에 조회로 나갑니다(공개 정보 조회). 첨부 파일은 브라우저 밖으로 업로드되지 않습니다. **단, OpenAI 키를 넣으면** 요청 문장과 사진이 OpenAI로 전송됩니다.
+- **외부 전송**: 프롬프트와 검색어가 위키백과·Wikidata·Wikinews·Wikimedia Commons·OpenAlex·Crossref·Hacker News·World Bank·DuckDuckGo에 조회로 나갑니다(공개 정보 조회). 로컬 서버를 쓸 때는 같은 검색어가 구글 뉴스·GDELT·SEC EDGAR·arXiv·OpenDART로도 전송되며, `DART_API_KEY`는 서버 환경변수로만 읽습니다. 첨부 파일은 브라우저 밖으로 업로드되지 않습니다. **단, OpenAI 키를 넣으면** 요청 문장과 사진이 OpenAI로 전송됩니다.
 - **자동 저장**: 만든 덱은 이 브라우저의 IndexedDB에만 저장됩니다. 함께 쓰는 컴퓨터라면 작업 후 브라우저의 사이트 데이터를 지우세요.
 
 ---
@@ -208,7 +249,7 @@ ppt-agent-studio/
 - **BYOK OpenAI 실제 호출은 크레딧이 없어 미검증**입니다. 키를 넣었을 때의 `web_search_preview`·사진 설명 코드 경로는 구현되어 있으나 실호출 결과는 확인하지 못했습니다.
 - 공개 API 응답 품질에 따라 수치·섹션이 달라집니다. 예를 들어 “스타벅스 신메뉴 출시 캠페인 성과”처럼 **공개 자료에 없는 실측 수치**는 검색으로 찾을 수 없으므로, 지어내지 않고 “데이터 공백”과 측정 KPI 체계로 대체합니다(체크리스트에 △로 표시).
 - 사진은 슬라이드에 그대로 넣습니다. 사진 내용 설명은 BYOK 키가 있을 때만 시도합니다. 스캔 PDF·암호화 PDF·HEIC·구형 `.xls`/`.doc`/`.ppt` 는 지원하지 않습니다.
-- GitHub Pages(정적)에서는 로컬 뉴스 서버(`/api/search`)를 쓰지 못해 공개 API만 사용합니다. 구글 뉴스를 쓰려면 `python3 python/app.py` 로 여세요.
+- **자료원 제한(솔직하게)**: GitHub Pages 정적 배포는 브라우저 CORS·API 키 제약으로 구글 뉴스·GDELT·SEC EDGAR·arXiv·OpenDART를 직접 호출할 수 없습니다(실제 브라우저에서 CORS 차단 확인). 이 채널들은 `python3 python/app.py --port 8080` 로컬 서버의 `/api/search` 를 통해서만 조회되며, 정적 배포에서는 성공으로 표시하지 않고 로그·UI에 한계를 알립니다. OpenDART는 `DART_API_KEY` 환경변수가 있을 때만 켜지고, GDELT는 1회/5초 제한으로 일시 실패(429)할 수 있어 실패 시 상태만 기록합니다. World Bank WDI는 GDP·물가·수출 등 거시 지표 중심이라 “반도체 시장”처럼 산업별 세부 수치는 검색 결과 자체가 드물 수 있으며, 그 경우 수치를 지어내지 않고 정성 프레임/공백 표시로 대체합니다.
 - 장수는 3~30장까지 요청할 수 있습니다. 자료가 모자라면 요청보다 적게 만들고 점검표에 알립니다.
 - 슬라이드 레이아웃은 10종으로 고정되어 있고, 차트 종류는 세로/가로 막대·라인·도넛·파이를 지원합니다(방사형·산점도 등 미지원).
 - 수치 해석은 규칙 기반(문장 패턴·단위 파서)입니다. 문맥이 복잡한 문장에서는 지표 추출이 일부 누락될 수 있으며, 그 경우에도 수치를 새로 만들지 않고 공백으로 둡니다.
